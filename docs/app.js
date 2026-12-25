@@ -151,6 +151,7 @@ async function sync() {
 
 // ---- drawing ----
 function showScreen() {
+  if (!session) setLocked(false);
   $('app').hidden = !session;
   $('signin').hidden = !!session;
   if (!session) { for (const id of ['editor', 'finder']) if ($(id).open) $(id).close(); hideToast(); }
@@ -337,10 +338,88 @@ function showToast(message, undo) {
   toastTimer = setTimeout(hideToast, 7000);
 }
 
+// ---- Face ID or Touch ID ----
+// A lock on this device's screen: you stay signed in, and the phone checks that it is you.
+const faceName = /iPhone/.test(navigator.userAgent) ? 'Face ID' : /Mac/.test(navigator.userAgent) ? 'Touch ID' : 'device unlock';
+const LOCK_AFTER_MS = 60000;
+let lockKey = (await getMeta('lock')) || null;   // id of the key this device made for the lock
+let locked = false;
+let hiddenAt = 0;
+let asking = false;
+function setLocked(on) {
+  locked = on;
+  document.body.classList.toggle('locked', on);
+  $('lock').hidden = !on;
+  $('lock-error').textContent = '';
+}
+const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
+// Bit 3 of the flags says the phone really checked the face, finger or passcode.
+const wasVerified = (authData) => (new Uint8Array(authData)[32] & 4) !== 0;
+async function unlock(quiet) {
+  if (asking || !locked) return;
+  asking = true;
+  $('lock-error').textContent = '';
+  try {
+    const result = await navigator.credentials.get({ publicKey: {
+      challenge: randomBytes(32), userVerification: 'required', timeout: 60000,
+      allowCredentials: [{ type: 'public-key', id: lockKey, transports: ['internal'] }],
+    } });
+    if (!wasVerified(result.response.authenticatorData)) throw new Error('not verified');
+    setLocked(false);
+  } catch {
+    if (!quiet) $('lock-error').textContent = `${faceName} did not work. Try again, or use your password.`;
+  } finally { asking = false; }
+}
+function drawFaceButton() { $('faceid').textContent = `${lockKey ? 'Turn off' : 'Use'} ${faceName}`; }
+$('unlock').textContent = `Unlock with ${faceName}`;
+$('unlock').addEventListener('click', () => unlock(false));
+$('use-password').addEventListener('click', async () => {
+  // Signs out here but keeps entries that have not synced. Face ID can be turned on again afterwards.
+  const old = session;
+  session = null;
+  lockKey = null;
+  await Promise.all([setMeta('session', null), setMeta('lock', null)]);
+  drawFaceButton();
+  showScreen();
+  $('email').focus();
+  call('/auth/v1/logout?scope=local', {}, old.access).catch(() => {});
+});
+$('faceid').addEventListener('click', async () => {
+  if (lockKey) {
+    if (!confirm(`Turn off ${faceName}? Anyone who can open your phone could then open your food log.`)) return;
+    lockKey = null;
+    await setMeta('lock', null);
+    return drawFaceButton();
+  }
+  try {
+    const made = await navigator.credentials.create({ publicKey: {
+      challenge: randomBytes(32), rp: { name: 'Food log' },
+      user: { id: randomBytes(16), name: 'Food log', displayName: 'Food log' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+      timeout: 60000,
+    } });
+    await setMeta('lock', made.rawId);
+    lockKey = made.rawId;
+    $('status').textContent = `${faceName} is on`;
+  } catch { $('status').textContent = `${faceName} was not turned on.`; }
+  drawFaceButton();
+});
+drawFaceButton();
+window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.()
+  .then((yes) => { $('faceid').hidden = !yes && !lockKey; }).catch(() => {});
+
 // ---- signing in and out ----
+function showPassword(on) {
+  $('password').type = on ? 'text' : 'password';
+  $('show-password').textContent = on ? 'Hide' : 'Show';
+  $('show-password').setAttribute('aria-label', on ? 'Hide password' : 'Show password');
+}
+$('show-password').addEventListener('click', () => { showPassword($('password').type === 'password'); $('password').focus(); });
 $('signin-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const button = event.submitter || $('signin-form').querySelector('button');
+  showPassword(false);
+  const button = $('signin-form').querySelector('[type=submit]');
   $('signin-error').textContent = '';
   if (!SUPABASE_URL) { $('signin-error').textContent = 'The app is not connected to its database yet.'; return; }
   button.disabled = true;
@@ -367,6 +446,9 @@ $('signout').addEventListener('click', async () => {
   tx.objectStore('meta').delete('session');
   tx.objectStore('meta').delete('sync');
   tx.objectStore('meta').delete('period');
+  tx.objectStore('meta').delete('lock');
+  lockKey = null;
+  drawFaceButton();
   await new Promise((ok) => { tx.oncomplete = ok; });
   entries.clear();
   render();
@@ -397,7 +479,12 @@ $('day-pick').addEventListener('change', (e) => goTo(e.target.value || today()))
 $('add').addEventListener('click', () => openEditor());
 
 function wake() {
-  if (document.hidden) return;
+  if (document.hidden) { hiddenAt ||= Date.now(); return; }
+  if (hiddenAt && session && lockKey && !asking && !locked && Date.now() - hiddenAt > LOCK_AFTER_MS) {
+    setLocked(true);
+    unlock(true);
+  }
+  hiddenAt = 0;
   if (openedOn !== today()) { if (day === openedOn) day = today(); openedOn = today(); if (session) render(); }
   sync();
 }
@@ -406,6 +493,8 @@ addEventListener('online', wake);
 setInterval(wake, 60000);
 
 await load();
+if (session && lockKey) setLocked(true);
 showScreen();
+unlock(true);   // some phones only ask after a tap, so the button stays
 sync();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

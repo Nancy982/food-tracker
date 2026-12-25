@@ -29,11 +29,19 @@
     </div>
     <div class="field">
       <label for="password">Password</label>
-      <input id="password" type="password" autocomplete="current-password">
+      <div class="reveal"><input id="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button id="show-password" class="text-btn" type="button" aria-label="Show password">Show</button></div>
     </div>
     <p id="signin-error" class="error" role="alert"></p>
     <button class="btn btn-primary" type="submit">Sign in</button>
   </form>
+</main>
+
+<main id="lock" class="signin" hidden>
+  <svg class="bow" viewBox="0 0 64 50" aria-hidden="true"><path d="M29 25c-3 8-8 14-15 19l8 0 3 4c5-6 8-13 8-22zM35 25c3 8 8 14 15 19l-8 0-3 4c-5-6-8-13-8-22z"/><path d="M29 19C22 7 9 1 5 6 1 12 2 27 7 32c5 3 16-1 22-8zM35 19C42 7 55 1 59 6c4 6 3 21-2 26-5 3-16-1-22-8z"/><path fill="none" d="M27 20c-5-3-9-5-14-5M27 23c-5 0-8 1-12 3M37 20c5-3 9-5 14-5M37 23c5 0 8 1 12 3"/><rect x="26.5" y="15" width="11" height="13" rx="5"/></svg>
+  <h1>Food log</h1>
+  <p id="lock-error" class="error" role="alert"></p>
+  <button id="unlock" class="btn btn-primary" type="button"></button>
+  <button id="use-password" class="text-btn" type="button">Use password instead</button>
 </main>
 
 <div id="app" class="app" hidden>
@@ -61,6 +69,7 @@
 
   <footer class="foot">
     <p id="status" role="status"></p>
+    <button id="faceid" class="text-btn" type="button" hidden></button>
     <button id="download" class="text-btn" type="button">Download</button>
     <button id="signout" class="text-btn" type="button">Sign out</button>
   </footer>

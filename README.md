@@ -13,4 +13,4 @@ A private log of food and drink: name, portion, calories, fiber, protein and tim
 3. Put the project URL and the publishable key in `docs/config.js`. Never use a secret key.
 4. On the iPhone open the site in Safari, tap Share, then Add to Home Screen.
 
-Tests: `test/run.sh` (needs Postgres and Node 24). It uses a temporary database of its own.
+Tests: `test/run.sh` checks the database rules (needs Postgres and Node 24) in a temporary database. With `test/run.sh serve` running, `node test/lock.mjs` checks Face ID unlock.
