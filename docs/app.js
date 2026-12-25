@@ -671,7 +671,23 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then((r) => { updates = r; }).catch(() => {});
 }
 for (const id of ['editor', 'finder', 'recipes']) $(id).addEventListener('close', useNewVersion);
-$('version').textContent = 'Version 8';
+const VERSION = 'Version 9';
+$('version').textContent = VERSION;
+$('update').addEventListener('click', async () => {
+  $('update').disabled = true;
+  $('version').textContent = 'Checking…';
+  try {
+    if (!updates) return location.reload();
+    await updates.update();
+    if (updates.installing || updates.waiting || newVersion) {
+      $('version').textContent = 'Updating…';
+      setTimeout(() => location.reload(), 10000);   // normally restarts sooner, once the new version is ready
+      return;
+    }
+    $('version').textContent = `${VERSION}, up to date`;
+  } catch { $('version').textContent = `${VERSION}. Could not check. Are you online?`; }
+  $('update').disabled = false;
+});
 
 await load();
 if (session && lockKey) setLocked(true);

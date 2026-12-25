@@ -63,12 +63,18 @@ try {
   // a release while the app is open: it restarts by itself, but not while a form is open
   const sw = new URL('../docs/sw.js', import.meta.url), page2 = new URL('../docs/index.html', import.meta.url);
   if (process.argv[3] === 'update') {
+    await click('update'); await wait(1200);
+    assert.match(await run(`document.getElementById('version').textContent`), /up to date/); await shot('update'); step('the update button says when it is up to date');
     writeFileSync(sw, readFileSync(sw, 'utf8').replace(/food-log-\d+/, 'food-log-999'));
     writeFileSync(page2, readFileSync(page2, 'utf8').replace('<title>Food log', '<title>New release'));
     await click('add'); await run(`document.dispatchEvent(new Event('visibilitychange'))`); await wait(2000);
     assert.equal(await run('document.title'), 'Food log'); assert.ok(await seen('editor')); step('an update waits while a form is open');
     await click('cancel'); await wait(2000);
     assert.equal(await run('document.title'), 'New release'); assert.ok(await seen('app')); step('then the new version loads by itself, still signed in');
+    writeFileSync(sw, readFileSync(sw, 'utf8').replace('food-log-999', 'food-log-1000'));
+    writeFileSync(page2, readFileSync(page2, 'utf8').replace('<title>New release', '<title>Newer release'));
+    await click('update'); await wait(2500);
+    assert.equal(await run('document.title'), 'Newer release'); assert.ok(await seen('app')); step('the update button loads a new version');
   }
   assert.deepEqual(errors, []); step('no page errors');
   stop(0);
