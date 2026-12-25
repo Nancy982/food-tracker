@@ -31,10 +31,11 @@ createServer(async (req, res) => {
     const access = req.headers.authorization?.slice(7);
     if (!accesses.has(access)) return send(401, { code: 'PGRST301' });
     if (url.pathname === '/auth/v1/logout') { accesses.delete(access); res.writeHead(204); return res.end(); }
-    if (url.pathname !== '/rest/v1/rpc/sync_entries') return send(404, {});
+    const fn = /^\/rest\/v1\/rpc\/(sync_entries|sync_recipes)$/.exec(url.pathname)?.[1];
+    if (!fn) return send(404, {});
     const quote = (s) => `'${s.replaceAll("'", "''")}'`;
     const { stdout } = await promisify(execFile)(psql, ['-h', '127.0.0.1', '-p', pgPort, '-U', 'postgres', '-qAt', '-v', 'ON_ERROR_STOP=1', '-c',
-      `begin; set local role authenticated; set local "request.jwt.claim.sub" = '${me}'; select public.sync_entries(${quote(JSON.stringify(body.changes))}, ${Number(body.since)}); commit;`]);
+      `begin; set local role authenticated; set local "request.jwt.claim.sub" = '${me}'; select public.${fn}(${quote(JSON.stringify(body.changes))}, ${Number(body.since)}); commit;`]);
     send(200, JSON.parse(stdout));
   } catch (err) { console.error(err.message); send(err.code === 'ENOENT' ? 404 : 400, {}); }
 }).listen(Number(port), '127.0.0.1');

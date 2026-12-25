@@ -78,7 +78,7 @@
     <button id="signout" class="text-btn" type="button">Sign out</button>
     <p id="version" class="version"></p>
   </footer>
-  <div class="dock"><button id="add" class="btn btn-primary" type="button">Add food or drink</button><button id="find" class="btn" type="button">Portions</button></div>
+  <div class="dock"><button id="add" class="btn btn-primary" type="button" aria-label="Add food or drink">Add</button><button id="find" class="btn" type="button">Portions</button><button id="open-recipes" class="btn" type="button">Recipes</button></div>
 </div>
 
 <dialog id="editor" aria-labelledby="editor-title">
@@ -129,6 +129,58 @@
   </div>
   <p id="found" class="found" role="status"></p>
   <ul id="results" class="results"></ul>
+</dialog>
+
+<dialog id="recipes" class="finder" aria-labelledby="recipes-title">
+  <section id="recipe-list">
+    <div class="finder-top"><h2 id="recipes-title">My recipes</h2><button id="recipes-close" class="text-btn" type="button">Close</button></div>
+    <div class="field"><label for="recipe-q">Search your recipes</label><input id="recipe-q" type="search" autocomplete="off" enterkeyhint="search"></div>
+    <p id="recipe-found" class="found" role="status"></p>
+    <ul id="recipe-results" class="results"></ul>
+    <button id="recipe-new" class="btn btn-primary" type="button">Add a recipe</button>
+  </section>
+
+  <section id="recipe-view" hidden>
+    <div class="finder-top"><button id="recipe-back" class="text-btn" type="button">All recipes</button><button id="recipe-edit" class="text-btn" type="button">Edit</button></div>
+    <h2 id="recipe-name"></h2>
+    <p id="recipe-each"></p>
+    <p id="recipe-usual" class="usual-note"></p>
+    <div class="make">
+      <div class="field"><label for="make" id="make-label"></label><input id="make" inputmode="decimal" autocomplete="off"></div>
+      <div id="make-quick" class="quick"></div>
+      <p id="make-total" class="found" role="status"></p>
+    </div>
+    <h3>Ingredients</h3>
+    <ul id="recipe-ingredients" class="ingredients num"></ul>
+    <h3 id="steps-title">Steps</h3>
+    <ol id="recipe-steps" class="steps"></ol>
+    <h3 id="notes-title">Notes</h3>
+    <p id="recipe-notes" class="prose"></p>
+    <button id="recipe-log" class="btn btn-primary" type="button">Log a portion</button>
+  </section>
+
+  <form id="recipe-form" novalidate hidden>
+    <h2 id="recipe-form-title"></h2>
+    <div class="field"><label for="r-name">Name, the same as in your food log</label><input id="r-name" maxlength="120" list="known" autocomplete="off"></div>
+    <div class="when">
+      <div class="field"><label for="r-makes">Recipe makes</label><input id="r-makes" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="r-servingName">Of what?</label><input id="r-servingName" maxlength="40" placeholder="serving" autocapitalize="none" autocomplete="off"></div>
+    </div>
+    <div class="when">
+      <div class="field"><label for="r-servingGrams">Grams in one</label><input id="r-servingGrams" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="r-calories">Calories in one</label><input id="r-calories" inputmode="decimal" autocomplete="off"></div>
+    </div>
+    <div class="when">
+      <div class="field"><label for="r-fiber">Fiber in one (g)</label><input id="r-fiber" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="r-protein">Protein in one (g)</label><input id="r-protein" inputmode="decimal" autocomplete="off"></div>
+    </div>
+    <div class="field"><label for="r-ingredients">Ingredients, one per line, amount first</label><textarea id="r-ingredients" rows="8" maxlength="20000" placeholder="300 g flour&#10;2 eggs&#10;salt to taste"></textarea></div>
+    <div class="field"><label for="r-steps">Steps, one per line</label><textarea id="r-steps" rows="6" maxlength="20000"></textarea></div>
+    <div class="field"><label for="r-notes">Notes</label><textarea id="r-notes" rows="4" maxlength="20000"></textarea></div>
+    <p id="recipe-error" class="error" role="alert"></p>
+    <div class="actions"><button class="btn btn-primary" type="submit">Save recipe</button><button id="recipe-cancel" class="btn" type="button">Cancel</button></div>
+    <button id="recipe-delete" class="text-btn danger" type="button">Delete this recipe</button>
+  </form>
 </dialog>
 
 <div id="toast" class="toast" role="status" hidden><span></span><button type="button">Undo</button></div>

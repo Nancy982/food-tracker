@@ -21,7 +21,14 @@ select pg_temp.refused(format('select public.sync_entries(%L, 0)', pg_temp.entry
   from unnest(array['{"calories":-1}','{"date":"2026-02-30"}','{"time":"24:00"}','{"name":"  "}','{"kind":"x"}','{"amount":0}','{"unit":"cups"}','{"unit":null}']::jsonb[]) x;
 select pg_temp.refused('delete from public.entries', 'rows cannot be hard-deleted');
 
+create temp table r as select '[{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Pancakes","makes":8,"servingName":"pancake","servingGrams":60,"calories":110,"fiber":1,"protein":null,"ingredients":"200 g flour","steps":"Mix.","notes":"","updatedAt":100,"deleted":false}]'::jsonb as j;
+select pg_temp.ok((public.sync_recipes((select j from r), 0) -> 'entries') = (select j from r), 'a recipe comes back exactly as sent');
+select pg_temp.refused($q$select public.sync_recipes((select jsonb_set(j, '{0,makes}', '0') from r), 0)$q$, 'a recipe cannot make 0');
+grant select on r to anon;
+
 set local "request.jwt.claim.sub" = :'other';
+select pg_temp.ok((select count(*) from public.recipes) = 0, 'another account sees no recipes');
+select pg_temp.refused($q$select public.sync_recipes((select jsonb_set(j, '{0,updatedAt}', '999') from r), 0)$q$, 'another account cannot overwrite a recipe');
 select pg_temp.ok((select count(*) from public.entries) = 0, 'another account sees nothing in the table');
 select pg_temp.ok(jsonb_array_length(public.sync_entries('[]', 0) -> 'entries') = 0, 'another account syncs nothing');
 select pg_temp.refused(format('select public.sync_entries(%L, 0)', pg_temp.entry('{"name":"Hacked","updatedAt":999}')), 'another account cannot overwrite an entry');
@@ -30,6 +37,8 @@ select pg_temp.refused(format('insert into public.entries select gen_random_uuid
 set local role anon; set local "request.jwt.claim.sub" = '';
 select pg_temp.refused('select * from public.entries', 'signed-out visitors cannot read');
 select pg_temp.refused('select public.sync_entries(''[]'', 0)', 'signed-out visitors cannot sync');
+select pg_temp.refused('select * from public.recipes', 'signed-out visitors cannot read recipes');
+select pg_temp.refused('select public.sync_recipes(''[]'', 0)', 'signed-out visitors cannot sync recipes');
 set local role authenticated; set local "request.jwt.claim.sub" = :'me';
 select pg_temp.ok((select name from public.entries) = 'New', 'my entry is untouched');
 rollback;

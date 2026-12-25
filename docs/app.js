@@ -1,5 +1,6 @@
 // Entries are saved on this device first, then synced with Supabase.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { scaleIngredients } from './scale.js';
 
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, '0');
@@ -15,19 +16,23 @@ const newId = () => crypto.randomUUID();
 
 // ---- storage on this device ----
 const request = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-const opening = indexedDB.open('food-log', 1);
-opening.onupgradeneeded = () => {
-  opening.result.createObjectStore('entries', { keyPath: 'id' });
-  opening.result.createObjectStore('meta');
+const opening = indexedDB.open('food-log', 2);
+opening.onupgradeneeded = (e) => {
+  if (e.oldVersion < 1) {
+    opening.result.createObjectStore('entries', { keyPath: 'id' });
+    opening.result.createObjectStore('meta');
+  }
+  opening.result.createObjectStore('recipes', { keyPath: 'id' });
 };
 const idb = await request(opening);
+idb.onversionchange = () => { idb.close(); location.reload(); };
 const store = (name, mode = 'readonly') => idb.transaction(name, mode).objectStore(name);
 const getMeta = (key) => request(store('meta').get(key));
 const setMeta = (key, value) => request(store('meta', 'readwrite').put(value, key));
 
 // ---- state ----
 let session = (await getMeta('session')) || null;   // { access, refresh, expiresAt, userId }
-let entries = new Map();
+const data = { entries: new Map(), recipes: new Map() };
 let day = today();
 let openedOn = day;      // the calendar day the app last saw, to roll over at midnight
 let editing = null;
@@ -35,16 +40,17 @@ let syncing = false;
 let syncAgain = false;
 
 async function load() {
-  entries = new Map((await request(store('entries').getAll())).map((e) => [e.id, e]));
+  for (const kind of Object.keys(data)) data[kind] = new Map((await request(store(kind).getAll())).map((e) => [e.id, e]));
 }
-const alive = () => [...entries.values()].filter((e) => !e.deleted);
+const alive = (kind = 'entries') => [...data[kind].values()].filter((e) => !e.deleted);
+const unsynced = () => Object.values(data).reduce((n, map) => n + [...map.values()].filter((e) => e.pending).length, 0);
 
-async function save(entry) {
-  const previous = entries.get(entry.id);
+async function save(item, kind = 'entries') {
+  const previous = data[kind].get(item.id);
   // Always move forward, even if this device's clock was wrong earlier.
-  const next = { ...entry, updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), pending: true };
-  await request(store('entries', 'readwrite').put(next));
-  entries.set(next.id, next);
+  const next = { ...item, updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1), pending: true };
+  await request(store(kind, 'readwrite').put(next));
+  data[kind].set(next.id, next);
   render();
   sync();
 }
@@ -97,6 +103,36 @@ async function freshAccess() {
   return session?.access;
 }
 
+// Sends one kind of thing (entries or recipes) and stores what comes back. False if the account changed meanwhile.
+async function syncKind(kind, user) {
+  const mark = kind === 'entries' ? 'sync' : `sync-${kind}`;
+  const pushed = [...data[kind].values()].filter((e) => e.pending).slice(0, 1000);
+  const known = await getMeta(mark);
+  const replaced = !!known && known.userId !== user;   // a new account or project: send it everything
+  const access = await freshAccess();
+  if (session?.userId !== user) return false;
+  const result = await call(`/rest/v1/rpc/sync_${kind}`,
+    { changes: pushed.map(({ pending, ...e }) => e), since: replaced ? 0 : known?.rev || 0 }, access);
+  if (session?.userId !== user) return false;
+  const sent = new Map(pushed.map((e) => [e.id, e.updatedAt]));
+  const received = new Set(result.entries.map((e) => e.id));
+
+  const tx = idb.transaction([kind, 'meta'], 'readwrite');
+  const box = tx.objectStore(kind);
+  const current = await request(box.getAll());
+  const local = new Map(current.map((e) => [e.id, e]));
+  for (const e of result.entries) {
+    const mine = local.get(e.id);
+    if (mine?.pending && mine.updatedAt !== sent.get(e.id)) continue;  // edited again meanwhile
+    box.put({ ...e, pending: false });
+  }
+  if (replaced) for (const e of current) if (!received.has(e.id)) box.put({ ...e, pending: true });
+  tx.objectStore('meta').put({ userId: result.userId, rev: result.rev }, mark);
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error); });
+  if (replaced || pushed.length === 1000) syncAgain = true;
+  return true;
+}
+
 async function sync() {
   if (!session) return;
   if (syncing) { syncAgain = true; return; }
@@ -104,31 +140,8 @@ async function sync() {
   const user = session.userId;
   try {
     await load();
-    const pushed = [...entries.values()].filter((e) => e.pending).slice(0, 1000);
-    const known = await getMeta('sync');
-    const replaced = !!known && known.userId !== user;   // a new account or project: send it everything
-    const access = await freshAccess();
-    if (session?.userId !== user) return;
-    const result = await call('/rest/v1/rpc/sync_entries',
-      { changes: pushed.map(({ pending, ...e }) => e), since: replaced ? 0 : known?.rev || 0 }, access);
-    if (session?.userId !== user) return;
-    const sent = new Map(pushed.map((e) => [e.id, e.updatedAt]));
-    const received = new Set(result.entries.map((e) => e.id));
-
-    const tx = idb.transaction(['entries', 'meta'], 'readwrite');
-    const box = tx.objectStore('entries');
-    const current = await request(box.getAll());
-    const local = new Map(current.map((e) => [e.id, e]));
-    for (const e of result.entries) {
-      const mine = local.get(e.id);
-      if (mine?.pending && mine.updatedAt !== sent.get(e.id)) continue;  // edited again meanwhile
-      box.put({ ...e, pending: false });
-    }
-    if (replaced) for (const e of current) if (!received.has(e.id)) box.put({ ...e, pending: true });
-    tx.objectStore('meta').put({ userId: result.userId, rev: result.rev }, 'sync');
-    await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error); });
+    for (const kind of Object.keys(data)) if (!await syncKind(kind, user)) return;
     await load();
-    if (replaced || pushed.length === 1000) syncAgain = true;
     render();
     $('status').textContent = 'All changes saved';
   } catch (err) {
@@ -138,7 +151,7 @@ async function sync() {
       showScreen();
       $('signin-error').textContent = 'Please sign in again.';
     } else {
-      const waiting = [...entries.values()].filter((e) => e.pending).length;
+      const waiting = unsynced();
       $('status').textContent = err.offline
         ? (waiting ? `You’re offline. ${waiting} ${waiting === 1 ? 'change is' : 'changes are'} saved here and will sync later.` : 'You’re offline. Showing what is saved on this device.')
         : err.message;
@@ -154,7 +167,7 @@ function showScreen() {
   if (!session) setLocked(false);
   $('app').hidden = !session;
   $('signin').hidden = !!session;
-  if (!session) { for (const id of ['editor', 'finder']) if ($(id).open) $(id).close(); hideToast(); }
+  if (!session) { for (const id of ['editor', 'finder', 'recipes']) if ($(id).open) $(id).close(); hideToast(); }
   else render();
 }
 const el = (tag, className, text) => {
@@ -312,6 +325,13 @@ function renderFinder() {
     past.append(...list.slice(0, 30).map((e) => el('li', '', [shortDate(e.date), e.amount ? portion(e.amount, e.unit) : 'no amount', e.calories != null && `${show(e.calories)} cal`].filter(Boolean).join(', '))));
     if (list.length > 30) past.append(el('li', '', `and ${list.length - 30} earlier`));
     box.append(head, past);
+    const recipe = recipeNamed(list[0].name);
+    if (recipe) {
+      const open = el('button', 'text-btn', 'Open the recipe');
+      open.type = 'button';
+      open.addEventListener('click', () => { $('finder').close(); openRecipes(recipe); });
+      past.before(open);
+    }
     li.append(box);
     return li;
   }));
@@ -327,6 +347,135 @@ $('find').addEventListener('click', async () => {
 $('finder-close').addEventListener('click', () => $('finder').close());
 $('q').addEventListener('input', renderFinder);
 for (const id of ['from', 'to']) $(id).addEventListener('change', () => { setMeta('period', { from: $('from').value, to: $('to').value }); renderFinder(); });
+
+// ---- recipes ----
+const recipeNamed = (name) => alive('recipes').find((r) => r.name.toLowerCase() === name.toLowerCase());
+let recipe = null;       // the one on screen
+let usualCount = null;   // how many of it you usually eat, from your log
+function showPart(id) {
+  for (const part of ['recipe-list', 'recipe-view', 'recipe-form']) $(part).hidden = part !== id;
+  $('recipes').scrollTop = 0;
+}
+function drawRecipeList() {
+  const words = $('recipe-q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = alive('recipes').filter((r) => words.every((w) => `${r.name} ${r.ingredients}`.toLowerCase().includes(w)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  $('recipe-found').textContent = found.length ? plural(found.length, 'recipe') : words.length ? 'No recipes match.' : 'No recipes yet. Add one to remake it later.';
+  $('recipe-results').replaceChildren(...found.map((r) => {
+    const button = el('button', 'recipe-row');
+    button.type = 'button';
+    button.append(el('span', 'result-name', r.name), el('span', 'result-facts num', `Makes ${plural(r.makes, r.servingName)}`));
+    button.addEventListener('click', () => openRecipe(r));
+    const li = el('li');
+    li.append(button);
+    return li;
+  }));
+}
+function openRecipes(one) {
+  $('recipe-q').value = '';
+  drawRecipeList();
+  showPart('recipe-list');
+  $('recipes').showModal();
+  if (one) openRecipe(one);
+}
+async function openRecipe(r) {
+  recipe = r;
+  const { from, to } = (await getMeta('period')) || {};
+  const counts = alive().filter((e) => e.name.toLowerCase() === r.name.toLowerCase() && e.amount && (!from || e.date >= from) && (!to || e.date <= to))
+    .map((e) => e.unit === 'serving' ? e.amount : e.unit === 'g' && r.servingGrams ? e.amount / r.servingGrams : null).filter(Boolean);
+  usualCount = counts.length ? Math.round(middle(counts) * 100) / 100 : null;
+  $('recipe-name').textContent = r.name;
+  $('recipe-each').textContent = [`One ${r.servingName}`, r.servingGrams && `${show(r.servingGrams)} g`, r.calories != null && `${show(r.calories)} cal`,
+    r.protein != null && `${show(r.protein)} g protein`, r.fiber != null && `${show(r.fiber)} g fiber`].filter(Boolean).join(', ').replace(', ', ': ');
+  $('recipe-usual').textContent = usualCount ? `Your usual portion: ${countText(usualCount)}${r.servingGrams ? `, ${show(usualCount * r.servingGrams)} g` : ''}` : '';
+  $('make-label').textContent = `How many ${r.servingName}s to make?`;
+  $('steps-title').hidden = !r.steps.trim();
+  $('recipe-steps').replaceChildren(...r.steps.split('\n').map((l) => l.replace(/^\s*(?:\d+[.)]|[-•*])\s+/, '').trim()).filter(Boolean).map((l) => el('li', '', l)));
+  $('notes-title').hidden = !r.notes.trim();
+  $('recipe-notes').textContent = r.notes;
+  setMake(r.makes);
+  showPart('recipe-view');
+}
+const countText = (n) => `${n.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${recipe.servingName}${n === 1 ? '' : 's'}`;
+function setMake(n) { $('make').value = n; drawMake(); }
+function drawMake() {
+  const wanted = readNumber('make');
+  const good = wanted > 0 && wanted <= 1000;
+  const quick = [[recipe.makes, `Full recipe (${show(recipe.makes)})`]];
+  if (usualCount) quick.push([usualCount, 'My usual portion'], [usualCount * 2, '2 portions'], [usualCount * 4, '4 portions']);
+  $('make-quick').replaceChildren(...quick.map(([n, label]) => {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(n === wanted));
+    b.addEventListener('click', () => setMake(n));
+    return b;
+  }));
+  $('make-total').textContent = !good ? 'Enter a number above 0, like 4 or 1.5.'
+    : [countText(wanted), recipe.servingGrams && `${show(Math.round(wanted * recipe.servingGrams))} g in total`, recipe.calories != null && `${show(Math.round(wanted * recipe.calories))} cal in total`].filter(Boolean).join(', ');
+  if (!good) return;
+  $('recipe-ingredients').replaceChildren(...scaleIngredients(recipe.ingredients, recipe.makes, wanted).map((line) => {
+    if (line.heading) return el('li', 'part', line.heading);
+    const li = el('li');
+    if (line.amount) li.append(el('strong', '', line.amount));
+    li.append(line.text);
+    return li;
+  }));
+}
+$('make').addEventListener('input', drawMake);
+$('open-recipes').addEventListener('click', () => openRecipes());
+$('recipes-close').addEventListener('click', () => $('recipes').close());
+$('recipe-back').addEventListener('click', () => { drawRecipeList(); showPart('recipe-list'); });
+$('recipe-q').addEventListener('input', drawRecipeList);
+$('recipes').addEventListener('cancel', (e) => { if (!$('recipe-form').hidden) e.preventDefault(); });   // Esc must not lose a typed recipe
+$('recipe-log').addEventListener('click', () => {
+  $('recipes').close();
+  openEditor();
+  $('name').value = recipe.name;
+  $('unit').value = recipe.servingGrams ? 'g' : 'serving';
+  // One serving is the base; the amount below then scales its numbers.
+  filled = { ...recipe, amount: recipe.servingGrams || 1 };
+  $('amount').value = Math.round((usualCount || 1) * filled.amount * 10) / 10;
+  $('amount').dispatchEvent(new Event('input'));
+  $('amount').focus();
+});
+
+const recipeNumbers = { makes: 'how many it makes', servingGrams: 'the grams', calories: 'the calories', fiber: 'the fiber', protein: 'the protein' };
+const recipeTexts = ['name', 'servingName', 'ingredients', 'steps', 'notes'];
+function editRecipe(r) {
+  recipe = r;
+  $('recipe-form-title').textContent = r ? 'Edit recipe' : 'Add a recipe';
+  for (const k of [...recipeTexts, ...Object.keys(recipeNumbers)]) $(`r-${k}`).value = r?.[k] ?? '';
+  $('known').replaceChildren(...[...latestByName().values()].slice(-300).reverse().map((e) => { const o = el('option'); o.value = e.name; return o; }));
+  $('recipe-delete').hidden = !r;
+  $('recipe-error').textContent = '';
+  showPart('recipe-form');
+}
+$('recipe-new').addEventListener('click', () => editRecipe(null));
+$('recipe-edit').addEventListener('click', () => editRecipe(recipe));
+$('recipe-cancel').addEventListener('click', () => { if (recipe) openRecipe(recipe); else showPart('recipe-list'); });
+$('recipe-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const fail = (message, id) => { $('recipe-error').textContent = message; $(id).focus(); };
+  const next = { id: recipe?.id || newId(), deleted: false };
+  for (const k of recipeTexts) next[k] = $(`r-${k}`).value.trim();
+  next.servingName ||= 'serving';
+  if (!next.name) return fail('Give it a name.', 'r-name');
+  for (const [k, words] of Object.entries(recipeNumbers)) {
+    next[k] = readNumber(`r-${k}`);
+    if (Number.isNaN(next[k]) || next[k] > 20000) return fail(`Enter ${words} as a plain number, like 12 or 3.5.`, `r-${k}`);
+  }
+  if (!(next.makes > 0 && next.makes <= 1000)) return fail('Enter how many it makes, from 1 to 1000.', 'r-makes');
+  if (next.servingGrams === 0) next.servingGrams = null;
+  if (!next.ingredients) return fail('Add at least one ingredient.', 'r-ingredients');
+  try { await save(next, 'recipes'); } catch { return fail('This device could not save the recipe. Check its free storage.', 'r-name'); }
+  openRecipe(next);
+});
+$('recipe-delete').addEventListener('click', async () => {
+  const old = recipe;
+  await save({ ...old, deleted: true }, 'recipes');
+  $('recipes').close();
+  showToast(`Deleted ${old.name}`, () => save({ ...old, deleted: false }, 'recipes'));
+});
 
 let toastTimer;
 function hideToast() { clearTimeout(toastTimer); $('toast').hidden = true; }
@@ -446,14 +595,16 @@ $('signin-form').addEventListener('submit', async (event) => {
   finally { button.disabled = false; }
 });
 $('signout').addEventListener('click', async () => {
-  const waiting = [...entries.values()].filter((e) => e.pending).length;
+  const waiting = unsynced();
   if (!confirm(waiting
     ? `${waiting} not yet synced will be lost from this device. Sign out anyway?`
     : 'Sign out and remove your entries from this device? They stay in your account.')) return;
   await freshAccess().then((access) => call('/auth/v1/logout?scope=local', {}, access)).catch(() => {});
   session = null;
-  const tx = idb.transaction(['entries', 'meta'], 'readwrite');
+  const tx = idb.transaction(['entries', 'recipes', 'meta'], 'readwrite');
   tx.objectStore('entries').clear();
+  tx.objectStore('recipes').clear();
+  tx.objectStore('meta').delete('sync-recipes');
   tx.objectStore('meta').delete('session');
   tx.objectStore('meta').delete('sync');
   tx.objectStore('meta').delete('period');
@@ -461,7 +612,8 @@ $('signout').addEventListener('click', async () => {
   lockKey = null;
   drawFaceButton();
   await new Promise((ok) => { tx.oncomplete = ok; });
-  entries.clear();
+  data.entries.clear();
+  data.recipes.clear();
   render();
   showScreen();
 });
@@ -510,7 +662,7 @@ let updates = null;
 let newVersion = false;
 // Restart into the new version, but never while something is being typed.
 function useNewVersion() {
-  const busy = $('editor').open || $('finder').open || asking || (!session && ($('email').value || $('password').value));
+  const busy = $('editor').open || $('finder').open || $('recipes').open || asking || (!session && ($('email').value || $('password').value));
   if (newVersion && !busy) location.reload();
 }
 if ('serviceWorker' in navigator) {
@@ -518,8 +670,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (updating) { newVersion = true; useNewVersion(); } });
   navigator.serviceWorker.register('sw.js').then((r) => { updates = r; }).catch(() => {});
 }
-for (const id of ['editor', 'finder']) $(id).addEventListener('close', useNewVersion);
-$('version').textContent = 'Version 6';
+for (const id of ['editor', 'finder', 'recipes']) $(id).addEventListener('close', useNewVersion);
+$('version').textContent = 'Version 7';
 
 await load();
 if (session && lockKey) setLocked(true);

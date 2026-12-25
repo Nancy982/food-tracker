@@ -47,7 +47,7 @@ body { min-height: 100dvh; font-weight: 500; touch-action: manipulation; }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-sm); padding: var(--space-lg) 0 calc(env(safe-area-inset-bottom) + 7rem); color: var(--color-muted); font-size: var(--text-sm); }
 .foot p { flex: 1 0 100%; }
 .dock { position: fixed; inset: auto 0 0; z-index: var(--z-sticky); padding: var(--space-sm) var(--space-md) calc(env(safe-area-inset-bottom) + var(--space-md)); background: var(--color-paper); border-top: 1px solid var(--color-rule); }
-.dock { display: grid; grid-template-columns: minmax(0, 20.5rem) minmax(0, 11rem); justify-content: center; gap: var(--space-xs); }
+.dock { display: grid; grid-template-columns: repeat(3, minmax(0, 10.5rem)); justify-content: center; gap: var(--space-xs); }
 .dock .btn { padding-inline: var(--space-xs); }
 
 .btn { --edge: 4px; width: 100%; min-height: 50px; margin-bottom: var(--space-2xs); padding: 0 var(--space-lg); border: 0; border-radius: var(--radius-pill); background: var(--color-blue); color: var(--color-ink); font-weight: 600; box-shadow: 0 var(--edge) 0 0 var(--color-edge); cursor: pointer; transition: translate var(--dur-micro) var(--ease-snap), box-shadow var(--dur-micro) var(--ease-snap); }
@@ -62,7 +62,7 @@ body { min-height: 100dvh; font-weight: 500; touch-action: manipulation; }
 
 .field { min-width: 0; margin-bottom: var(--space-md); }
 .field label { display: block; margin-bottom: var(--space-2xs); color: var(--color-ink-2); font-size: var(--text-sm); }
-.field input, .field select { display: block; width: 100%; min-width: 0; height: 50px; padding: 0 var(--space-sm); border: 1.5px solid var(--color-cocoa); border-radius: var(--radius-input); background: var(--color-card); color: var(--color-ink); font-size: 1.0625rem; -webkit-appearance: none; appearance: none; }
+.field input, .field select, .field textarea { display: block; width: 100%; min-width: 0; height: 50px; padding: 0 var(--space-sm); border: 1.5px solid var(--color-cocoa); border-radius: var(--radius-input); background: var(--color-card); color: var(--color-ink); font-size: 1.0625rem; -webkit-appearance: none; appearance: none; }
 .field input[aria-invalid="true"] { border-color: var(--color-error); }
 .field input::placeholder { color: var(--color-muted); }
 .error { color: var(--color-error); }
@@ -85,7 +85,7 @@ dialog h2 { margin-bottom: var(--space-md); font-size: 1.875rem; line-height: 1.
 .amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-xs); }
 .when { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-xs); }
 .actions { display: grid; grid-template-columns: 2fr 1fr; gap: var(--space-xs); }
-#delete { width: 100%; margin-top: var(--space-xs); }
+#delete, #recipe-delete { width: 100%; margin-top: var(--space-xs); }
 
 .toast { position: fixed; inset: auto var(--space-md) calc(env(safe-area-inset-bottom) + 6.5rem); z-index: var(--z-toast); display: flex; align-items: center; justify-content: space-between; max-width: 32rem; margin-inline: auto; padding: var(--space-2xs) var(--space-xs) var(--space-2xs) var(--space-md); border-radius: var(--radius-stock); background: var(--color-ink); color: var(--color-paper); }
 .toast button { min-height: 44px; padding: 0 var(--space-sm); border: 0; border-radius: var(--radius-input); background: none; color: var(--color-accent); font-weight: 600; cursor: pointer; }
@@ -115,3 +115,24 @@ body.locked > :not(#lock) { display: none !important; }
 .offer p { margin-bottom: var(--space-sm); font-weight: 600; }
 .offer div { display: flex; align-items: center; gap: var(--space-xs); }
 .offer .btn { flex: 1; }
+
+.field textarea { height: auto; padding-block: var(--space-sm); line-height: 1.5; resize: vertical; }
+.recipe-row { display: grid; gap: 2px; width: 100%; padding: var(--space-md) var(--space-2xs); border: 0; border-radius: var(--radius-input); background: none; color: inherit; text-align: left; cursor: pointer; }
+.recipe-row:active { background: var(--color-paper-2); }
+#recipe-list .btn { margin-top: var(--space-md); }
+#recipe-view .finder-top { margin-inline: calc(var(--space-xs) * -1); }
+#recipe-view h2 { margin-bottom: var(--space-xs); }
+#recipe-view h3 { margin: var(--space-lg) 0 var(--space-xs); font-size: 1.625rem; }
+.usual-note:not(:empty) { display: inline-block; margin-top: var(--space-xs); padding: 2px var(--space-sm); border-radius: var(--radius-pill); background: var(--color-bow); font-weight: 600; }
+.make { margin-top: var(--space-md); padding: var(--space-md); border-radius: var(--radius-stock); background: var(--color-paper-2); }
+.make .field { margin-bottom: var(--space-xs); }
+.quick { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-xs); }
+.quick button { min-height: 44px; padding: 0 var(--space-md); border: 1.5px solid var(--color-cocoa); border-radius: var(--radius-pill); background: var(--color-card); color: var(--color-ink); cursor: pointer; }
+.quick button[aria-pressed="true"] { border: 2.5px solid var(--color-ink); background: var(--color-accent); font-weight: 600; }
+.ingredients { margin: 0; padding: 0; list-style: none; }
+.ingredients li { padding: var(--space-xs) 0; border-bottom: 1px solid var(--color-rule); }
+.ingredients .part { padding-top: var(--space-md); color: var(--color-muted); font-weight: 600; }
+.steps { margin: 0; padding-left: 1.4rem; }
+.steps li { padding: var(--space-2xs) 0 var(--space-2xs) var(--space-2xs); }
+.prose { white-space: pre-line; }
+#recipe-log { margin-top: var(--space-lg); }

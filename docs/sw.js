@@ -1,7 +1,7 @@
 // Change the number in CACHE with every release: that is what tells phones to update.
 // Keeps a copy of the app itself (never your entries) so it opens without a connection.
-const CACHE = 'food-log-6';
-const FILES = ['./', 'app.js', 'config.js', 'style.css', 'tokens.css', 'base.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'food-log-7';
+const FILES = ['./', 'app.js', 'config.js', 'scale.js', 'style.css', 'tokens.css', 'base.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });

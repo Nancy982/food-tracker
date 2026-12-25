@@ -1,6 +1,6 @@
 # Food log
 
-A private log of food and drink: name, portion, calories, fiber, protein and time, with a total for each day and a search for past portions.
+A private log of food and drink: name, portion, calories, fiber, protein and time, with a total for each day a search for past portions, and recipes that scale to the amount you want to make.
 
 - `docs/` is the app, published with GitHub Pages. It contains no entries.
 - `supabase/schema.sql` creates the database table, its privacy rules and the sync function.
@@ -8,7 +8,7 @@ A private log of food and drink: name, portion, calories, fiber, protein and tim
 
 ## Set up
 
-1. Create a Supabase project and run `supabase/schema.sql`, then `supabase/002-portions.sql`, in its SQL Editor.
+1. Create a Supabase project and run `supabase/schema.sql`, then `supabase/002-portions.sql` and `supabase/003-recipes.sql`, in its SQL Editor.
 2. In Authentication, add one user, then turn off new sign-ups.
 3. Put the project URL and the publishable key in `docs/config.js`. Never use a secret key.
 4. On the iPhone open the site in Safari, tap Share, then Add to Home Screen.
