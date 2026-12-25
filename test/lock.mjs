@@ -1,36 +1,6 @@
-// Drives the app in a temporary Chrome with a pretend Face ID. Start `test/run.sh serve` first.
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import assert from 'node:assert/strict';
-const dir = mkdtempSync(join(tmpdir(), 'food-lock-')), shots = process.argv[2];
-const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ['--headless=new', '--remote-debugging-port=9378', `--user-data-dir=${dir}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const stop = (code) => { chrome.once('exit', () => { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); process.exit(code); }); chrome.kill(); };
-setTimeout(() => { console.error('timed out'); stop(1); }, 50000).unref();
-try {
-  let page;
-  for (let i = 0; i < 40 && !page; i++) { await wait(250); page = await fetch('http://127.0.0.1:9378/json').then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')).catch(() => null); }
-  const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
-  let n = 0; const waiting = new Map(), errors = [];
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description); waiting.get(d.id)?.(d.result || d); };
-  const send = (method, params = {}) => new Promise((r) => { waiting.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
-  const run = async (expression) => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description); return r.result.value; };
-  const shot = async (name) => shots && writeFileSync(join(shots, name + '.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
-  const seen = (id) => run(`document.getElementById('${id}').checkVisibility()`);
-  const click = (id) => run(`document.getElementById('${id}').click()`);
-  const step = (what) => console.log('ok:', what);
-  await send('Page.enable'); await send('Runtime.enable'); await send('WebAuthn.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
-  await send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Safari' });
-  const { authenticatorId } = await send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
-  const face = (isUserVerified) => send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified });
-  const reload = async () => { await send('Page.reload'); await wait(1500); };
-  const signIn = async () => { await run(`email.value='t@example.com'; password.value='local-test-only-pass'; document.getElementById('signin-form').requestSubmit()`); await wait(1000); };
-  await send('Page.navigate', { url: 'http://localhost:4871/' }); await wait(1500);
-
+// Face ID, password and 2-step sign-in. Start `test/run.sh serve` first.
+import { test, assert } from './chrome.mjs';
+await test(async ({ run, shot, seen, click, step, face, reload, signIn, wait, errors }) => {
   await run(`password.value='abc'`); await click('show-password');
   assert.equal(await run('password.type'), 'text'); await shot('password'); await click('show-password');
   assert.equal(await run('password.type'), 'password'); step('password shows and hides');
@@ -60,22 +30,26 @@ try {
 
   await face(false); await reload(); await click('use-password'); await wait(600);
   assert.ok(await seen('signin')); await signIn(); assert.ok(await seen('app')); assert.equal(await run('faceid.textContent'), 'Use Face ID'); step('password works as the fallback');
-  // a release while the app is open: it restarts by itself, but not while a form is open
-  const sw = new URL('../docs/sw.js', import.meta.url), page2 = new URL('../docs/index.html', import.meta.url);
-  if (process.argv[3] === 'update') {
-    await click('update'); await wait(1200);
-    assert.match(await run(`document.getElementById('version').textContent`), /up to date/); await shot('update'); step('the update button says when it is up to date');
-    writeFileSync(sw, readFileSync(sw, 'utf8').replace(/food-log-\d+/, 'food-log-999'));
-    writeFileSync(page2, readFileSync(page2, 'utf8').replace('<title>Food log', '<title>New release'));
-    await click('add'); await run(`document.dispatchEvent(new Event('visibilitychange'))`); await wait(2000);
-    assert.equal(await run('document.title'), 'Food log'); assert.ok(await seen('editor')); step('an update waits while a form is open');
-    await click('cancel'); await wait(2000);
-    assert.equal(await run('document.title'), 'New release'); assert.ok(await seen('app')); step('then the new version loads by itself, still signed in');
-    writeFileSync(sw, readFileSync(sw, 'utf8').replace('food-log-999', 'food-log-1000'));
-    writeFileSync(page2, readFileSync(page2, 'utf8').replace('<title>New release', '<title>Newer release'));
-    await click('update'); await wait(2500);
-    assert.equal(await run('document.title'), 'Newer release'); assert.ok(await seen('app')); step('the update button loads a new version');
-  }
-  assert.deepEqual(errors, []); step('no page errors');
-  stop(0);
-} catch (err) { console.error(err); stop(1); }
+  // 2-step sign-in
+  await run(`window.confirm = () => true`);
+  const save2 = (id) => run(`document.getElementById('${id}').requestSubmit()`), text = (id) => run(`document.getElementById('${id}').textContent`);
+  await click('twostep'); await wait(700); assert.ok(await seen('two-step')); await shot('twostep-setup');
+  assert.match(await run(`document.getElementById('two-step-link').href`), /^otpauth:/);
+  await run(`document.getElementById('two-step-code').value='000000'`); await save2('two-step-form'); await wait(600);
+  assert.match(await text('two-step-error'), /not right/); assert.equal(await text('twostep'), 'Turn on 2-step sign-in'); step('2-step does not turn on with a wrong code');
+  await click('two-step-cancel'); await click('twostep'); await wait(700); step('setup can be started again');
+  await run(`document.getElementById('two-step-code').value='123 456'`); await save2('two-step-form'); await wait(800);
+  assert.ok(!await seen('two-step')); assert.equal(await text('twostep'), 'Turn off 2-step sign-in'); step('2-step turns on with the right code');
+  await run(`document.getElementById('signout').click()`); await wait(800); await signIn();
+  assert.ok(await seen('code-form')); assert.ok(!await seen('app')); await shot('twostep-code');
+  await reload(); assert.ok(await seen('signin-form')); assert.ok(!await seen('app')); step('password alone does not open the app, even after a reload');
+  const stolen = await run(`(async () => { const post = (p, b, t) => fetch(p, { method: 'POST', body: JSON.stringify(b), headers: t ? { Authorization: 'Bearer ' + t } : {} }).then((r) => r.json());
+    const t = (await post('/auth/v1/token?grant_type=password', { password: 'local-test-only-pass' })).access_token; return (await post('/rest/v1/rpc/sync_entries', { changes: [], since: 0 }, t)).entries.length + (await post('/rest/v1/rpc/sync_recipes', { changes: [], since: 0 }, t)).entries.length; })()`);
+  assert.equal(stolen, 0); step('a stolen password gets nothing straight from the database');
+  await signIn(); await run(`code.value='111111'`); await save2('code-form'); await wait(600);
+  assert.match(await text('code-error'), /not right/); assert.ok(!await seen('app')); step('a wrong code is refused');
+  await run(`code.value='123456'`); await save2('code-form'); await wait(900); assert.ok(await seen('app')); assert.match(await text('status'), /saved/); step('password and code open the app and sync');
+  await run(`window.confirm = () => true`); await click('twostep'); await wait(700); assert.equal(await text('twostep'), 'Turn on 2-step sign-in'); step('2-step can be turned off');
+  const framed = await run(`new Promise((ok) => { const f = document.createElement('iframe'); f.src = '/'; f.onload = () => setTimeout(() => { ok(f.contentDocument.body.children.length); f.remove(); }, 700); document.body.append(f); })`);
+  assert.equal(framed, 0); errors.splice(0, errors.length, ...errors.filter((e) => !/inside another page/.test(e))); step('the app refuses to run inside another website');
+});

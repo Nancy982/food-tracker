@@ -41,4 +41,25 @@ select pg_temp.refused('select * from public.recipes', 'signed-out visitors cann
 select pg_temp.refused('select public.sync_recipes(''[]'', 0)', 'signed-out visitors cannot sync recipes');
 set local role authenticated; set local "request.jwt.claim.sub" = :'me';
 select pg_temp.ok((select name from public.entries) = 'New', 'my entry is untouched');
+
+-- 2-step sign-in
+reset role; insert into auth.mfa_factors values (gen_random_uuid(), :'me', 'unverified'); set local role authenticated;
+set local "request.jwt.claims" = '{"aal":"aal1"}';
+select pg_temp.ok((select count(*) from public.entries) = 1, 'an unfinished 2-step setup does not lock me out');
+reset role; update auth.mfa_factors set status = 'verified'; set local role authenticated;
+select pg_temp.ok((select count(*) from public.entries) = 0 and (select count(*) from public.recipes) = 0, 'password alone reads nothing');
+select pg_temp.ok(jsonb_array_length(public.sync_entries('[]', 0) -> 'entries') = 0, 'password alone syncs nothing');
+select pg_temp.refused(format('select public.sync_entries(%L, 0)', pg_temp.entry('{"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc"}')), 'password alone cannot add entries');
+select pg_temp.refused(format('select public.sync_entries(%L, 0)', pg_temp.entry('{"updatedAt":99999}')), 'password alone cannot change entries');
+select pg_temp.refused('select * from auth.mfa_factors', 'the app cannot read the 2-step records');
+set local "request.jwt.claims" = '{}';
+select pg_temp.ok((select count(*) from public.entries) = 0, 'a sign-in without a level reads nothing');
+set local "request.jwt.claims" = '{"aal":"aal2"}';
+select pg_temp.ok((select count(*) from public.entries) = 1 and (select count(*) from public.recipes) = 1, 'password and code open everything');
+set local "request.jwt.claim.sub" = :'other';
+select pg_temp.ok((select count(*) from public.entries) = 0, 'another account with a code still sees nothing of mine');
+set local role anon;
+select pg_temp.refused('select private.second_step_done()', 'visitors cannot call the 2-step check');
+reset role; create table public.later (x int); set local role anon;
+select pg_temp.refused('select * from public.later', 'tables added later start closed');
 rollback;

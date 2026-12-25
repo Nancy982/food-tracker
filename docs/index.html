@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://wtyvbkvjhmvpttnrxvcn.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="A private daily log of food and drink.">
@@ -33,6 +34,13 @@
     </div>
     <p id="signin-error" class="error" role="alert"></p>
     <button class="btn btn-primary" type="submit">Sign in</button>
+  </form>
+  <form id="code-form" novalidate hidden>
+    <p>Enter the 6-digit code for Food log from your Passwords or authenticator app.</p>
+    <div class="field"><label for="code">Code</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div>
+    <p id="code-error" class="error" role="alert"></p>
+    <button class="btn btn-primary" type="submit">Continue</button>
+    <button id="code-back" class="text-btn" type="button">Start over</button>
   </form>
 </main>
 
@@ -74,6 +82,7 @@
   <footer class="foot">
     <p id="status" role="status"></p>
     <button id="faceid" class="text-btn" type="button" hidden></button>
+    <button id="twostep" class="text-btn" type="button"></button>
     <button id="download" class="text-btn" type="button">Download</button>
     <button id="signout" class="text-btn" type="button">Sign out</button>
     <p class="version"><span id="version" role="status"></span> <button id="update" class="text-btn" type="button">Check for updates</button></p>
@@ -181,6 +190,22 @@
     <p id="recipe-error" class="error" role="alert"></p>
     <div class="actions"><button class="btn btn-primary" type="submit">Save recipe</button><button id="recipe-cancel" class="btn" type="button">Cancel</button></div>
     <button id="recipe-delete" class="text-btn danger" type="button">Delete this recipe</button>
+  </form>
+</dialog>
+
+<dialog id="two-step" aria-labelledby="two-step-title">
+  <form id="two-step-form" novalidate>
+    <h2 id="two-step-title">2-step sign-in</h2>
+    <p>After this, signing in needs your password and a code from your phone. A stolen password won’t be enough.</p>
+    <ol class="steps">
+      <li>Save the code in your phone’s Passwords app.
+        <a id="two-step-link" class="btn">Open Passwords</a>
+        <button id="two-step-copy" class="text-btn" type="button">Copy the setup key instead</button></li>
+      <li>Come back here and type the 6-digit code it shows.</li>
+    </ol>
+    <div class="field"><label for="two-step-code">Code</label><input id="two-step-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div>
+    <p id="two-step-error" class="error" role="alert"></p>
+    <div class="actions"><button class="btn btn-primary" type="submit">Turn on</button><button id="two-step-cancel" class="btn" type="button">Cancel</button></div>
   </form>
 </dialog>
 

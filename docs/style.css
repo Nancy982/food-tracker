@@ -140,3 +140,8 @@ body.locked > :not(#lock) { display: none !important; }
 .steps li { padding: var(--space-2xs) 0 var(--space-2xs) var(--space-2xs); }
 .prose { white-space: pre-line; }
 #recipe-log { margin-top: var(--space-lg); }
+
+#code-form p:first-child, #two-step p { margin-bottom: var(--space-md); }
+#code-back { display: block; margin: var(--space-sm) auto 0; }
+#two-step .steps { margin-bottom: var(--space-md); }
+#two-step-link { display: flex; align-items: center; justify-content: center; margin-top: var(--space-xs); text-decoration: none; }

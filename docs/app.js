@@ -3,6 +3,8 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { scaleIngredients } from './scale.js';
 
 const $ = (id) => document.getElementById(id);
+// Refuse to run inside another website, which could trick you into tapping things.
+if (window.top !== window.self) { document.body.replaceChildren(); throw new Error('Not allowed inside another page'); }
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => dayKey(new Date());
@@ -38,6 +40,7 @@ let openedOn = day;      // the calendar day the app last saw, to roll over at m
 let editing = null;
 let syncing = false;
 let syncAgain = false;
+let halfway = null;      // the password was right, the 2-step code is still needed
 
 async function load() {
   for (const kind of Object.keys(data)) data[kind] = new Map((await request(store(kind).getAll())).map((e) => [e.id, e]));
@@ -56,13 +59,13 @@ async function save(item, kind = 'entries') {
 }
 
 // ---- talking to Supabase ----
-async function call(path, body, access) {
+async function call(path, body, access, method = 'POST') {
   let res;
   try {
     res = await fetch(`${SUPABASE_URL}${path}`, {
-      method: 'POST',
+      method,
       headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, ...(access && { Authorization: `Bearer ${access}` }) },
-      body: JSON.stringify(body),
+      body: method === 'POST' ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(15000),
     });
   } catch {
@@ -72,6 +75,7 @@ async function call(path, body, access) {
   if (!res.ok) {
     const code = data?.error_code || data?.code;
     const message = code === 'invalid_credentials' ? 'That email or password is not right.'
+      : code === 'mfa_verification_failed' ? 'That code is not right, or it just expired. Try the newest one.'
       : code === 'email_not_confirmed' ? 'This account’s email has not been confirmed yet.'
       : res.status === 429 ? 'Too many tries. Wait a few minutes and try again.'
       : res.status === 540 ? 'The Supabase project is paused. Restart it from the Supabase website.'
@@ -80,10 +84,19 @@ async function call(path, body, access) {
   }
   return data;
 }
-async function keepSession(data) {
-  session = { access: data.access_token, refresh: data.refresh_token, expiresAt: Date.now() + data.expires_in * 1000, userId: data.user.id };
-  await setMeta('session', session);
+const secondStep = (user) => user.factors?.find((f) => f.factor_type === 'totp' && f.status === 'verified')?.id || null;
+async function checkCode(factor, text, access) {
+  const code = text.replace(/\s/g, '');
+  if (!/^\d{6}$/.test(code)) throw new Error('Enter the 6 numbers of the code.');
+  const { id } = await call(`/auth/v1/factors/${factor}/challenge`, {}, access);
+  return call(`/auth/v1/factors/${factor}/verify`, { challenge_id: id, code }, access);
 }
+async function keepSession(data, factor = secondStep(data.user)) {
+  session = { factor, access: data.access_token, refresh: data.refresh_token, expiresAt: Date.now() + data.expires_in * 1000, userId: data.user.id };
+  await setMeta('session', session);
+  drawTwoStep();
+}
+function drawTwoStep() { $('twostep').textContent = `Turn ${session?.factor ? 'off' : 'on'} 2-step sign-in`; }
 let refreshing = null;
 async function freshAccess() {
   if (session.expiresAt - Date.now() > 60000) return session.access;
@@ -145,7 +158,7 @@ async function sync() {
     render();
     $('status').textContent = 'All changes saved';
   } catch (err) {
-    if ((err.signedOut || err.status === 401) && session?.userId === user) {
+    if ((err.signedOut || err.status === 401 || err.status === 403) && session?.userId === user) {
       session = null;
       await setMeta('session', null);
       showScreen();
@@ -165,9 +178,10 @@ async function sync() {
 // ---- drawing ----
 function showScreen() {
   if (!session) setLocked(false);
+  drawTwoStep();
   $('app').hidden = !session;
   $('signin').hidden = !!session;
-  if (!session) { for (const id of ['editor', 'finder', 'recipes']) if ($(id).open) $(id).close(); hideToast(); }
+  if (!session) { for (const id of ['editor', 'finder', 'recipes', 'two-step']) if ($(id).open) $(id).close(); hideToast(); }
   else render();
 }
 const el = (tag, className, text) => {
@@ -584,16 +598,91 @@ $('signin-form').addEventListener('submit', async (event) => {
   if (!SUPABASE_URL) { $('signin-error').textContent = 'The app is not connected to its database yet.'; return; }
   button.disabled = true;
   try {
-    await keepSession(await call('/auth/v1/token?grant_type=password', { email: $('email').value.trim(), password: $('password').value }));
+    const data = await call('/auth/v1/token?grant_type=password', { email: $('email').value.trim(), password: $('password').value });
     $('password').value = '';
-    day = openedOn = today();
-    $('status').textContent = '';
-    showScreen();
-    navigator.storage?.persist?.();
-    sync();
+    const factor = secondStep(data.user);
+    if (factor) return askForCode({ factor, access: data.access_token });   // nothing is kept or shown until the code is right
+    await keepSession(data);
+    enter();
   } catch (err) { $('signin-error').textContent = err.message; }
   finally { button.disabled = false; }
 });
+function enter() {
+  day = openedOn = today();
+  $('status').textContent = '';
+  showScreen();
+  navigator.storage?.persist?.();
+  sync();
+}
+function askForCode(next) {
+  halfway = next;
+  $('signin-form').hidden = !!next;
+  $('code-form').hidden = !next;
+  $('code').value = $('code-error').textContent = '';
+  $(next ? 'code' : 'email').focus();
+}
+$('code-back').addEventListener('click', () => askForCode(null));
+$('code-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('code-form').querySelector('[type=submit]');
+  $('code-error').textContent = '';
+  button.disabled = true;
+  try {
+    const { factor, access } = halfway;
+    await keepSession(await checkCode(factor, $('code').value, access), factor);
+    askForCode(null);
+    enter();
+  } catch (err) { $('code-error').textContent = err.status === 401 ? 'That took too long. Tap Start over.' : err.message; $('code').select(); }
+  finally { button.disabled = false; }
+});
+
+// ---- turning 2-step sign-in on and off ----
+let setup = null;   // { id, secret } while turning it on
+$('twostep').addEventListener('click', async () => {
+  $('twostep').disabled = true;
+  try {
+    const access = await freshAccess();
+    if (session.factor) {
+      if (!confirm('Turn off 2-step sign-in? Your password alone would then open your food log.')) return;
+      await call(`/auth/v1/factors/${session.factor}`, null, access, 'DELETE');
+      session = { ...session, factor: null };
+      await setMeta('session', session);
+      drawTwoStep();
+      $('status').textContent = '2-step sign-in is off';
+      return;
+    }
+    // Clear away earlier attempts that were never finished.
+    const { factors = [] } = await call('/auth/v1/user', null, access, 'GET');
+    for (const f of factors) if (f.status !== 'verified') await call(`/auth/v1/factors/${f.id}`, null, access, 'DELETE');
+    const made = await call('/auth/v1/factors', { factor_type: 'totp', friendly_name: 'Food log', issuer: 'Food log' }, access);
+    setup = { id: made.id, secret: made.totp.secret };
+    $('two-step-link').href = made.totp.uri.startsWith('otpauth://') ? made.totp.uri : '#';
+    $('two-step-copy').textContent = 'Copy the setup key instead';
+    $('two-step-code').value = $('two-step-error').textContent = '';
+    $('two-step').showModal();
+  } catch (err) { $('status').textContent = err.message; }
+  finally { $('twostep').disabled = false; }
+});
+$('two-step-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(setup.secret); $('two-step-copy').textContent = 'Setup key copied'; }
+  catch { $('two-step-copy').textContent = setup.secret; }
+});
+$('two-step-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('two-step-form').querySelector('[type=submit]');
+  $('two-step-error').textContent = '';
+  button.disabled = true;
+  try {
+    const { id } = setup;
+    await keepSession(await checkCode(id, $('two-step-code').value, await freshAccess()), id);
+    $('two-step').close();
+    $('status').textContent = '2-step sign-in is on';
+  } catch (err) { $('two-step-error').textContent = err.message; $('two-step-code').select(); }
+  finally { button.disabled = false; }
+});
+$('two-step-cancel').addEventListener('click', () => $('two-step').close());
+$('two-step').addEventListener('close', () => { setup = null; $('two-step-link').removeAttribute('href'); });
+
 $('signout').addEventListener('click', async () => {
   const waiting = unsynced();
   if (!confirm(waiting
@@ -662,7 +751,7 @@ let updates = null;
 let newVersion = false;
 // Restart into the new version, but never while something is being typed.
 function useNewVersion() {
-  const busy = $('editor').open || $('finder').open || $('recipes').open || asking || (!session && ($('email').value || $('password').value));
+  const busy = $('editor').open || $('finder').open || $('recipes').open || $('two-step').open || halfway || asking || (!session && ($('email').value || $('password').value));
   if (newVersion && !busy) location.reload();
 }
 if ('serviceWorker' in navigator) {
@@ -670,8 +759,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (updating) { newVersion = true; useNewVersion(); } });
   navigator.serviceWorker.register('sw.js').then((r) => { updates = r; }).catch(() => {});
 }
-for (const id of ['editor', 'finder', 'recipes']) $(id).addEventListener('close', useNewVersion);
-const VERSION = 'Version 9';
+for (const id of ['editor', 'finder', 'recipes', 'two-step']) $(id).addEventListener('close', useNewVersion);
+const VERSION = 'Version 10';
 $('version').textContent = VERSION;
 $('update').addEventListener('click', async () => {
   $('update').disabled = true;
@@ -680,8 +769,8 @@ $('update').addEventListener('click', async () => {
     if (!updates) return location.reload();
     await updates.update();
     if (updates.installing || updates.waiting || newVersion) {
-      $('version').textContent = 'Updating…';
-      setTimeout(() => location.reload(), 10000);   // normally restarts sooner, once the new version is ready
+      $('version').textContent = 'Updating, this can take half a minute…';
+      setTimeout(() => location.reload(), 40000);   // normally restarts sooner, once the new version is ready
       return;
     }
     $('version').textContent = `${VERSION}, up to date`;
