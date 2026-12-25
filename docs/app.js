@@ -370,7 +370,17 @@ async function unlock(quiet) {
     if (!quiet) $('lock-error').textContent = `${faceName} did not work. Try again, or use your password.`;
   } finally { asking = false; }
 }
-function drawFaceButton() { $('faceid').textContent = `${lockKey ? 'Turn off' : 'Use'} ${faceName}`; }
+const canUseFace = !!window.PublicKeyCredential;
+let offerFace = canUseFace && !(await getMeta('noFaceOffer'));
+function drawFaceButton() {
+  $('faceid').textContent = `${lockKey ? 'Turn off' : 'Use'} ${faceName}`;
+  $('faceid').hidden = !canUseFace;
+  $('face-offer').hidden = !offerFace || !!lockKey;
+}
+$('face-offer-text').textContent = `Open your food log with ${faceName} next time?`;
+$('face-yes').textContent = `Turn on ${faceName}`;
+$('face-yes').addEventListener('click', () => $('faceid').click());
+$('face-no').addEventListener('click', () => { offerFace = false; setMeta('noFaceOffer', true); drawFaceButton(); });
 $('unlock').textContent = `Unlock with ${faceName}`;
 $('unlock').addEventListener('click', () => unlock(false));
 $('use-password').addEventListener('click', async () => {
@@ -402,12 +412,13 @@ $('faceid').addEventListener('click', async () => {
     await setMeta('lock', made.rawId);
     lockKey = made.rawId;
     $('status').textContent = `${faceName} is on`;
-  } catch { $('status').textContent = `${faceName} was not turned on.`; }
+  } catch (err) {
+    alert(err.name === 'NotAllowedError' ? `${faceName} was not turned on. Try again and accept the prompt.`
+      : `${faceName} could not be turned on here (${err.name}).`);
+  }
   drawFaceButton();
 });
 drawFaceButton();
-window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.()
-  .then((yes) => { $('faceid').hidden = !yes && !lockKey; }).catch(() => {});
 
 // ---- signing in and out ----
 function showPassword(on) {
@@ -485,6 +496,8 @@ function wake() {
     unlock(true);
   }
   hiddenAt = 0;
+  updates?.update().catch(() => {});
+  useNewVersion();
   if (openedOn !== today()) { if (day === openedOn) day = today(); openedOn = today(); if (session) render(); }
   sync();
 }
@@ -492,9 +505,24 @@ document.addEventListener('visibilitychange', wake);
 addEventListener('online', wake);
 setInterval(wake, 60000);
 
+// ---- new versions ----
+let updates = null;
+let newVersion = false;
+// Restart into the new version, but never while something is being typed.
+function useNewVersion() {
+  const busy = $('editor').open || $('finder').open || asking || (!session && ($('email').value || $('password').value));
+  if (newVersion && !busy) location.reload();
+}
+if ('serviceWorker' in navigator) {
+  const updating = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (updating) { newVersion = true; useNewVersion(); } });
+  navigator.serviceWorker.register('sw.js').then((r) => { updates = r; }).catch(() => {});
+}
+for (const id of ['editor', 'finder']) $(id).addEventListener('close', useNewVersion);
+$('version').textContent = 'Version 6';
+
 await load();
 if (session && lockKey) setLocked(true);
 showScreen();
 unlock(true);   // some phones only ask after a tap, so the button stays
 sync();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

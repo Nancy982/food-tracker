@@ -110,3 +110,8 @@ dialog h2 { margin-bottom: var(--space-md); font-size: 1.875rem; line-height: 1.
 #use-password { display: block; margin: var(--space-sm) auto 0; }
 /* While locked, everything else is out of view, including a form that was left open. */
 body.locked > :not(#lock) { display: none !important; }
+
+.offer { margin-top: var(--space-md); padding: var(--space-md); border-radius: var(--radius-stock); background: var(--color-paper-2); }
+.offer p { margin-bottom: var(--space-sm); font-weight: 600; }
+.offer div { display: flex; align-items: center; gap: var(--space-xs); }
+.offer .btn { flex: 1; }

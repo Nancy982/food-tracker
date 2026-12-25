@@ -1,6 +1,6 @@
 // Drives the app in a temporary Chrome with a pretend Face ID. Start `test/run.sh serve` first.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -39,7 +39,8 @@ try {
   assert.equal(await run('faceid.textContent'), 'Use Face ID'); await reload();
   assert.ok(await seen('app')); step('no lock until it is turned on');
 
-  await click('faceid'); await wait(600);
+  assert.ok(await seen('face-offer')); await shot('offer');
+  await click('face-yes'); await wait(600); assert.ok(!await seen('face-offer'));
   assert.equal(await run('faceid.textContent'), 'Turn off Face ID'); await shot('on'); step('turns on');
   await reload(); assert.ok(await seen('app')); step('right face opens it');
 
@@ -59,6 +60,16 @@ try {
 
   await face(false); await reload(); await click('use-password'); await wait(600);
   assert.ok(await seen('signin')); await signIn(); assert.ok(await seen('app')); assert.equal(await run('faceid.textContent'), 'Use Face ID'); step('password works as the fallback');
+  // a release while the app is open: it restarts by itself, but not while a form is open
+  const sw = new URL('../docs/sw.js', import.meta.url), page2 = new URL('../docs/index.html', import.meta.url);
+  if (process.argv[3] === 'update') {
+    writeFileSync(sw, readFileSync(sw, 'utf8').replace(/food-log-\d+/, 'food-log-999'));
+    writeFileSync(page2, readFileSync(page2, 'utf8').replace('<title>Food log', '<title>New release'));
+    await click('add'); await run(`document.dispatchEvent(new Event('visibilitychange'))`); await wait(2000);
+    assert.equal(await run('document.title'), 'Food log'); assert.ok(await seen('editor')); step('an update waits while a form is open');
+    await click('cancel'); await wait(2000);
+    assert.equal(await run('document.title'), 'New release'); assert.ok(await seen('app')); step('then the new version loads by itself, still signed in');
+  }
   assert.deepEqual(errors, []); step('no page errors');
   stop(0);
 } catch (err) { console.error(err); stop(1); }
