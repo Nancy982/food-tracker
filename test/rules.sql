@@ -9,7 +9,7 @@ begin
   raise exception 'FAILED, was allowed: %', what;
 end $$;
 create function pg_temp.entry(changes jsonb default '{}') returns jsonb language sql as $$
-  select jsonb_build_array('{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","kind":"food","name":"Oats","calories":300,"fiber":8.5,"protein":null,"date":"2026-01-31","time":"08:05","updatedAt":100,"deleted":false}'::jsonb || changes) $$;
+  select jsonb_build_array('{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","kind":"food","name":"Oats","amount":180.5,"unit":"g","calories":300,"fiber":8.5,"protein":null,"date":"2026-01-31","time":"08:05","updatedAt":100,"deleted":false}'::jsonb || changes) $$;
 
 begin;
 set local role authenticated; set local "request.jwt.claim.sub" = :'me';
@@ -18,7 +18,7 @@ select pg_temp.ok(jsonb_array_length(public.sync_entries('[]', 1) -> 'entries') 
 select pg_temp.ok(public.sync_entries(pg_temp.entry('{"name":"New","updatedAt":200}'), 1) #>> '{entries,0,name}' = 'New', 'a newer edit wins');
 select pg_temp.ok(public.sync_entries(pg_temp.entry('{"name":"Old","updatedAt":150}'), 99) #>> '{entries,0,name}' = 'New', 'an older edit loses and is corrected');
 select pg_temp.refused(format('select public.sync_entries(%L, 0)', pg_temp.entry(x)), 'bad value ' || x::text)
-  from unnest(array['{"calories":-1}','{"date":"2026-02-30"}','{"time":"24:00"}','{"name":"  "}','{"kind":"x"}']::jsonb[]) x;
+  from unnest(array['{"calories":-1}','{"date":"2026-02-30"}','{"time":"24:00"}','{"name":"  "}','{"kind":"x"}','{"amount":0}','{"unit":"cups"}','{"unit":null}']::jsonb[]) x;
 select pg_temp.refused('delete from public.entries', 'rows cannot be hard-deleted');
 
 set local "request.jwt.claim.sub" = :'other';

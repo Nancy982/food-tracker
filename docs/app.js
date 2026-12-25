@@ -9,6 +9,8 @@ const nowTime = () => { const d = new Date(); return `${pad(d.getHours())}:${pad
 const parseDay = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
 const shiftDay = (key, by) => { const d = parseDay(key); d.setDate(d.getDate() + by); return dayKey(d); };
 const show = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+const plural = (n, word) => `${show(n)} ${word}${n === 1 ? '' : 's'}`;
+const portion = (amount, unit) => unit === 'serving' ? plural(amount, 'serving') : `${show(amount)} ${unit}`;
 const newId = () => crypto.randomUUID();
 
 // ---- storage on this device ----
@@ -151,7 +153,7 @@ async function sync() {
 function showScreen() {
   $('app').hidden = !session;
   $('signin').hidden = !!session;
-  if (!session) { if ($('editor').open) $('editor').close(); hideToast(); }
+  if (!session) { for (const id of ['editor', 'finder']) if ($(id).open) $(id).close(); hideToast(); }
   else render();
 }
 const el = (tag, className, text) => {
@@ -179,9 +181,9 @@ function render() {
     const [h, m] = e.time.split(':').map(Number);
     button.append(el('span', 'entry-time num', new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })));
     const middle = el('span', 'entry-name', e.name);
-    const more = [e.kind === 'drink' && 'Drink', e.fiber !== null && `${show(e.fiber)} g fiber`, e.protein !== null && `${show(e.protein)} g protein`].filter(Boolean);
-    if (more.length) middle.append(el('span', 'entry-more num', more.join(', ')));
+    const more = [e.amount && portion(e.amount, e.unit) + (e.unit === 'g' ? ' portion' : ''), e.kind === 'drink' && 'Drink', e.fiber !== null && `${show(e.fiber)} g fiber`, e.protein !== null && `${show(e.protein)} g protein`].filter(Boolean);
     button.append(middle, el('span', 'entry-cal num', e.calories === null ? 'No calories set' : `${show(e.calories)} cal`));
+    if (more.length) button.append(el('span', 'entry-more num', more.join(', ')));
     button.addEventListener('click', () => openEditor(e));
     const li = el('li');
     li.append(button);
@@ -203,6 +205,9 @@ function openEditor(entry) {
   $('entry-form').elements.kind.value = entry?.kind || 'food';
   $('name').value = entry?.name || '';
   for (const k of amounts) $(k).value = entry?.[k] ?? '';
+  $('amount').value = entry?.amount ?? '';
+  $('unit').value = entry?.unit || (entry?.kind === 'drink' ? 'ml' : 'g');
+  filled = null;
   $('date').value = entry?.date || day;
   $('time').value = entry?.time || nowTime();
   $('delete').hidden = !entry;
@@ -213,27 +218,47 @@ function openEditor(entry) {
 }
 function setError(message, field) {
   $('entry-error').textContent = message;
-  for (const id of ['name', ...amounts, 'date', 'time']) $(id).toggleAttribute('aria-invalid', false);
+  for (const id of ['name', 'amount', ...amounts, 'date', 'time']) $(id).toggleAttribute('aria-invalid', false);
   if (field) { $(field).setAttribute('aria-invalid', 'true'); $(field).focus(); }
 }
 // Something you've had before: fill in its numbers, unless you've already typed some.
 $('name').addEventListener('change', () => {
   const past = latestByName().get($('name').value.trim().toLowerCase());
-  if (editing || !past || amounts.some((k) => $(k).value.trim())) return;
-  for (const k of amounts) $(k).value = past[k] ?? '';
+  if (editing || !past || ['amount', ...amounts].some((k) => $(k).value.trim())) return;
+  for (const k of ['amount', ...amounts]) $(k).value = past[k] ?? '';
   $('entry-form').elements.kind.value = past.kind;
+  $('unit').value = past.unit || (past.kind === 'drink' ? 'ml' : 'g');
+  filled = past.amount ? past : null;
 });
+// A different amount of that same food: scale its numbers, until you type your own.
+let filled = null;
+for (const k of amounts) $(k).addEventListener('input', () => { filled = null; });
+$('unit').addEventListener('change', () => { filled = null; });
+$('amount').addEventListener('input', () => {
+  const amount = readNumber('amount');
+  if (!filled || !(amount > 0)) return;
+  for (const k of amounts) if (filled[k] != null) $(k).value = Math.round(filled[k] * amount / filled.amount * 10) / 10;
+});
+for (const radio of $('entry-form').elements.kind) radio.addEventListener('change', () => {
+  if (!$('amount').value.trim()) $('unit').value = radio.value === 'drink' ? 'ml' : 'g';
+});
+// null when empty, NaN when it is not a plain number
+function readNumber(id) {
+  const text = $(id).value.trim().replace(',', '.');
+  return text === '' ? null : /^(\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : NaN;
+}
 $('entry-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = $('name').value.trim();
   if (!name) return setError('Give it a name.', 'name');
   const values = {};
-  for (const k of amounts) {
-    const text = $(k).value.trim().replace(',', '.');
-    if (text && !/^(\d+\.?\d*|\.\d+)$/.test(text)) return setError(`Enter ${k} as a plain number, like 12 or 3.5.`, k);
-    if (Number(text) > 20000) return setError(`That ${k} number looks too big.`, k);
-    values[k] = text === '' ? null : Number(text);
+  for (const k of ['amount', ...amounts]) {
+    values[k] = readNumber(k);
+    if (Number.isNaN(values[k])) return setError(`Enter ${k} as a plain number, like 12 or 3.5.`, k);
+    if (values[k] > 20000) return setError(`That ${k} number looks too big.`, k);
   }
+  if (values.amount === 0) return setError('Enter an amount above 0, or leave it empty.', 'amount');
+  values.unit = values.amount === null ? null : $('unit').value;
   if (!$('date').value) return setError('Choose a day.', 'date');
   if (!$('time').value) return setError('Choose a time.', 'time');
   const entry = {
@@ -251,6 +276,56 @@ $('delete').addEventListener('click', async () => {
   $('editor').close();
   showToast(`Deleted ${entry.name}`, () => save({ ...entry, deleted: false }));
 });
+
+// ---- finding past portions ----
+const middle = (list) => { const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const shortDate = (key) => parseDay(key).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+function renderFinder() {
+  const words = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const from = $('from').value, to = $('to').value;
+  const groups = new Map();
+  for (const e of alive().sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))) {
+    const key = e.name.toLowerCase();
+    if ((from && e.date < from) || (to && e.date > to) || !words.every((w) => key.includes(w))) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  const all = [...groups.values()].sort((a, b) => b.length - a.length || a[0].name.localeCompare(b[0].name));
+  $('found').textContent = from && to && from > to ? 'The From date is after the To date.'
+    : !all.length ? (words.length ? 'No matches in these dates.' : 'Nothing logged in these dates yet.')
+    : all.length > 60 ? `Showing 60 of ${all.length} foods. Search to narrow it down.` : `${plural(all.length, 'item')}, most logged first`;
+  $('results').replaceChildren(...all.slice(0, 60).map((list) => {
+    const li = el('li'), box = el('details'), head = el('summary');
+    head.append(el('span', 'result-name', list[0].name));
+    for (const unit of ['g', 'ml', 'serving']) {
+      const sized = list.filter((e) => e.unit === unit && e.amount);
+      if (!sized.length) continue;
+      const sizes = sized.map((e) => e.amount), low = Math.min(...sizes), high = Math.max(...sizes);
+      const cals = sized.filter((e) => e.calories != null).map((e) => e.calories);
+      head.append(el('span', 'result-usual num', `Usually ${portion(middle(sizes), unit)}`));
+      const facts = [low !== high && `from ${show(low)} to ${portion(high, unit)}`, cals.length && `about ${show(Math.round(middle(cals)))} cal`, `logged ${plural(sized.length, 'time')}`];
+      head.append(el('span', 'result-facts num', facts.filter(Boolean).join(', ')));
+    }
+    if (!list.some((e) => e.amount)) head.append(el('span', 'result-facts num', `No amount saved, logged ${plural(list.length, 'time')}`));
+    const past = el('ul', 'past num');
+    past.append(...list.slice(0, 30).map((e) => el('li', '', [shortDate(e.date), e.amount ? portion(e.amount, e.unit) : 'no amount', e.calories != null && `${show(e.calories)} cal`].filter(Boolean).join(', '))));
+    if (list.length > 30) past.append(el('li', '', `and ${list.length - 30} earlier`));
+    box.append(head, past);
+    li.append(box);
+    return li;
+  }));
+}
+$('find').addEventListener('click', async () => {
+  const period = (await getMeta('period')) || {};   // the dates you last chose, kept on this device
+  $('q').value = '';
+  $('from').value = period.from || '';
+  $('to').value = period.to || '';
+  renderFinder();
+  $('finder').showModal();
+});
+$('finder-close').addEventListener('click', () => $('finder').close());
+$('q').addEventListener('input', renderFinder);
+for (const id of ['from', 'to']) $(id).addEventListener('change', () => { setMeta('period', { from: $('from').value, to: $('to').value }); renderFinder(); });
 
 let toastTimer;
 function hideToast() { clearTimeout(toastTimer); $('toast').hidden = true; }
@@ -291,6 +366,7 @@ $('signout').addEventListener('click', async () => {
   tx.objectStore('entries').clear();
   tx.objectStore('meta').delete('session');
   tx.objectStore('meta').delete('sync');
+  tx.objectStore('meta').delete('period');
   await new Promise((ok) => { tx.oncomplete = ok; });
   entries.clear();
   render();
@@ -301,8 +377,8 @@ $('signout').addEventListener('click', async () => {
 $('download').addEventListener('click', async () => {
   const cell = (v) => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t; };
   const rows = alive().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
-    .map((e) => [e.date, e.time, e.kind, e.name, e.calories, e.fiber, e.protein].map(cell).join(','));
-  const text = '\ufeff' + ['Date,Time,Type,Name,Calories,Fiber (g),Protein (g)', ...rows].join('\r\n');
+    .map((e) => [e.date, e.time, e.kind, e.name, e.amount, e.unit, e.calories, e.fiber, e.protein].map(cell).join(','));
+  const text = '\ufeff' + ['Date,Time,Type,Name,Amount,Unit,Calories,Fiber (g),Protein (g)', ...rows].join('\r\n');
   const file = new File([text], `food-log-${today()}.csv`, { type: 'text/csv' });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     await navigator.share({ files: [file] }).catch(() => {});

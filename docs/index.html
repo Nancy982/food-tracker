@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="A private daily log of food and drink.">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#f8f5ec">
+<meta name="theme-color" content="#fff6f7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Food">
 <title>Food log</title>
@@ -20,6 +20,7 @@
 <noscript><p class="notice">This app needs JavaScript turned on.</p></noscript>
 
 <main id="signin" class="signin" hidden>
+  <svg class="bow" viewBox="0 0 64 50" aria-hidden="true"><path d="M29 25c-3 8-8 14-15 19l8 0 3 4c5-6 8-13 8-22zM35 25c3 8 8 14 15 19l-8 0-3 4c-5-6-8-13-8-22z"/><path d="M29 19C22 7 9 1 5 6 1 12 2 27 7 32c5 3 16-1 22-8zM35 19C42 7 55 1 59 6c4 6 3 21-2 26-5 3-16-1-22-8z"/><path fill="none" d="M27 20c-5-3-9-5-14-5M27 23c-5 0-8 1-12 3M37 20c5-3 9-5 14-5M37 23c5 0 8 1 12 3"/><rect x="26.5" y="15" width="11" height="13" rx="5"/></svg>
   <h1>Food log</h1>
   <form id="signin-form" novalidate>
     <div class="field">
@@ -46,13 +47,14 @@
   </header>
 
   <main>
-    <section class="totals" aria-label="Total for the day">
+    <div class="trim"><section class="totals" aria-label="Total for the day">
+      <svg class="bow" viewBox="0 0 64 50" aria-hidden="true"><path d="M29 25c-3 8-8 14-15 19l8 0 3 4c5-6 8-13 8-22zM35 25c3 8 8 14 15 19l-8 0-3 4c-5-6-8-13-8-22z"/><path d="M29 19C22 7 9 1 5 6 1 12 2 27 7 32c5 3 16-1 22-8zM35 19C42 7 55 1 59 6c4 6 3 21-2 26-5 3-16-1-22-8z"/><path fill="none" d="M27 20c-5-3-9-5-14-5M27 23c-5 0-8 1-12 3M37 20c5-3 9-5 14-5M37 23c5 0 8 1 12 3"/><rect x="26.5" y="15" width="11" height="13" rx="5"/></svg>
       <p class="total-main"><span id="t-cal" class="num">0</span> calories</p>
       <dl>
         <div><dt>Fiber</dt><dd id="t-fiber" class="num"></dd></div>
         <div><dt>Protein</dt><dd id="t-protein" class="num"></dd></div>
       </dl>
-    </section>
+    </section></div>
     <ol id="list" class="list"></ol>
     <p id="empty" class="empty" hidden>Nothing logged for this day yet.</p>
   </main>
@@ -62,7 +64,7 @@
     <button id="download" class="text-btn" type="button">Download</button>
     <button id="signout" class="text-btn" type="button">Sign out</button>
   </footer>
-  <div class="dock"><button id="add" class="btn btn-primary" type="button">Add food or drink</button></div>
+  <div class="dock"><button id="add" class="btn btn-primary" type="button">Add food or drink</button><button id="find" class="btn" type="button">Portions</button></div>
 </div>
 
 <dialog id="editor" aria-labelledby="editor-title">
@@ -77,6 +79,11 @@
       <label for="name">Name</label>
       <input id="name" list="known" maxlength="120" autocomplete="off" enterkeyhint="next">
       <datalist id="known"></datalist>
+    </div>
+    <div class="portion">
+      <div class="field"><label for="amount">Amount</label><input id="amount" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="unit">Measured in</label>
+        <select id="unit"><option value="g">grams (g)</option><option value="ml">milliliters (ml)</option><option value="serving">servings</option></select></div>
     </div>
     <div class="amounts">
       <div class="field"><label for="calories">Calories</label><input id="calories" inputmode="decimal" autocomplete="off"></div>
@@ -94,6 +101,20 @@
     </div>
     <button id="delete" class="text-btn danger" type="button">Delete this entry</button>
   </form>
+</dialog>
+
+<dialog id="finder" class="finder" aria-labelledby="finder-title">
+  <div class="finder-top">
+    <h2 id="finder-title">My portions</h2>
+    <button id="finder-close" class="text-btn" type="button">Close</button>
+  </div>
+  <div class="field"><label for="q">Search your foods and drinks</label><input id="q" type="search" autocomplete="off" enterkeyhint="search"></div>
+  <div class="when">
+    <div class="field"><label for="from">From</label><input id="from" type="date"></div>
+    <div class="field"><label for="to">To</label><input id="to" type="date"></div>
+  </div>
+  <p id="found" class="found" role="status"></p>
+  <ul id="results" class="results"></ul>
 </dialog>
 
 <div id="toast" class="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
