@@ -423,7 +423,7 @@ function drawMake() {
 }
 $('make').addEventListener('input', drawMake);
 $('open-recipes').addEventListener('click', () => openRecipes());
-$('recipes-close').addEventListener('click', () => $('recipes').close());
+for (const id of ['recipes-close', 'recipe-exit']) $(id).addEventListener('click', () => $('recipes').close());
 $('recipe-back').addEventListener('click', () => { drawRecipeList(); showPart('recipe-list'); });
 $('recipe-q').addEventListener('input', drawRecipeList);
 $('recipes').addEventListener('cancel', (e) => { if (!$('recipe-form').hidden) e.preventDefault(); });   // Esc must not lose a typed recipe
@@ -452,7 +452,7 @@ function editRecipe(r) {
 }
 $('recipe-new').addEventListener('click', () => editRecipe(null));
 $('recipe-edit').addEventListener('click', () => editRecipe(recipe));
-$('recipe-cancel').addEventListener('click', () => { if (recipe) openRecipe(recipe); else showPart('recipe-list'); });
+for (const id of ['recipe-cancel', 'recipe-form-cancel']) $(id).addEventListener('click', () => { if (recipe) openRecipe(recipe); else showPart('recipe-list'); });
 $('recipe-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const fail = (message, id) => { $('recipe-error').textContent = message; $(id).focus(); };
@@ -671,7 +671,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then((r) => { updates = r; }).catch(() => {});
 }
 for (const id of ['editor', 'finder', 'recipes']) $(id).addEventListener('close', useNewVersion);
-$('version').textContent = 'Version 7';
+$('version').textContent = 'Version 8';
 
 await load();
 if (session && lockKey) setLocked(true);
