@@ -1,4 +1,6 @@
-// Entries are saved on this device first, then synced with the database on the Mac.
+// Entries are saved on this device first, then synced with Supabase.
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -22,9 +24,7 @@ const getMeta = (key) => request(store('meta').get(key));
 const setMeta = (key, value) => request(store('meta', 'readwrite').put(value, key));
 
 // ---- state ----
-const onGitHub = location.hostname.endsWith('.github.io');
-let token = await getMeta('token');
-let server = onGitHub ? (await getMeta('server')) || '' : '';
+let session = (await getMeta('session')) || null;   // { access, refresh, expiresAt, userId }
 let entries = new Map();
 let day = today();
 let openedOn = day;      // the calendar day the app last saw, to roll over at midnight
@@ -47,37 +47,70 @@ async function save(entry) {
   sync();
 }
 
-// ---- talking to the Mac ----
-async function call(path, body) {
+// ---- talking to Supabase ----
+async function call(path, body, access) {
   let res;
   try {
-    res = await fetch(`${server}/api/${path}`, {
+    res = await fetch(`${SUPABASE_URL}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
-      body: JSON.stringify(body || {}),
-      signal: AbortSignal.timeout(12000),
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, ...(access && { Authorization: `Bearer ${access}` }) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
     });
   } catch {
-    throw Object.assign(new Error('Can’t reach your Mac. Check that it is awake and that Tailscale is on.'), { offline: true });
+    throw Object.assign(new Error('Can’t reach the database. Check your internet connection.'), { offline: true });
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok || !data) throw Object.assign(new Error(data?.error || 'Your Mac did not answer properly.'), { status: res.status });
+  if (!res.ok) {
+    const code = data?.error_code || data?.code;
+    const message = code === 'invalid_credentials' ? 'That email or password is not right.'
+      : code === 'email_not_confirmed' ? 'This account’s email has not been confirmed yet.'
+      : res.status === 429 ? 'Too many tries. Wait a few minutes and try again.'
+      : res.status === 540 ? 'The Supabase project is paused. Restart it from the Supabase website.'
+      : `The database could not save or load right now (error ${res.status}).`;
+    throw Object.assign(new Error(message), { status: res.status });
+  }
   return data;
+}
+async function keepSession(data) {
+  session = { access: data.access_token, refresh: data.refresh_token, expiresAt: Date.now() + data.expires_in * 1000, userId: data.user.id };
+  await setMeta('session', session);
+}
+let refreshing = null;
+async function freshAccess() {
+  if (session.expiresAt - Date.now() > 60000) return session.access;
+  refreshing ||= (async () => {
+    const using = session;
+    const stored = await getMeta('session');   // another tab may have renewed it already
+    if (stored && stored.expiresAt - Date.now() > 60000) { session = stored; return; }
+    try {
+      const data = await call('/auth/v1/token?grant_type=refresh_token', { refresh_token: using.refresh });
+      if (session === using) await keepSession(data);
+    } catch (err) {
+      if (err.status >= 400 && err.status < 500 && err.status !== 429) err.signedOut = true;
+      throw err;
+    }
+  })().finally(() => { refreshing = null; });
+  await refreshing;
+  return session?.access;
 }
 
 async function sync() {
-  if (!token) return;
+  if (!session) return;
   if (syncing) { syncAgain = true; return; }
   syncing = true;
-  const used = token;
+  const user = session.userId;
   try {
     await load();
     const pushed = [...entries.values()].filter((e) => e.pending).slice(0, 1000);
     const known = await getMeta('sync');
-    const result = await call('sync', { changes: pushed.map(({ pending, ...e }) => e), since: known?.rev || 0, dbId: known?.dbId || null });
-    if (token !== used) return;
+    const replaced = !!known && known.userId !== user;   // a new account or project: send it everything
+    const access = await freshAccess();
+    if (session?.userId !== user) return;
+    const result = await call('/rest/v1/rpc/sync_entries',
+      { changes: pushed.map(({ pending, ...e }) => e), since: replaced ? 0 : known?.rev || 0 }, access);
+    if (session?.userId !== user) return;
     const sent = new Map(pushed.map((e) => [e.id, e.updatedAt]));
-    const replaced = known && known.dbId !== result.dbId;   // the Mac has a new database: send it everything
     const received = new Set(result.entries.map((e) => e.id));
 
     const tx = idb.transaction(['entries', 'meta'], 'readwrite');
@@ -90,22 +123,22 @@ async function sync() {
       box.put({ ...e, pending: false });
     }
     if (replaced) for (const e of current) if (!received.has(e.id)) box.put({ ...e, pending: true });
-    tx.objectStore('meta').put({ dbId: result.dbId, rev: result.rev }, 'sync');
+    tx.objectStore('meta').put({ userId: result.userId, rev: result.rev }, 'sync');
     await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error); });
     await load();
     if (replaced || pushed.length === 1000) syncAgain = true;
     render();
-    $('status').textContent = 'Saved on your Mac';
+    $('status').textContent = 'All changes saved';
   } catch (err) {
-    if (err.status === 401 && token === used) {
-      token = null;
-      await setMeta('token', null);
+    if ((err.signedOut || err.status === 401) && session?.userId === user) {
+      session = null;
+      await setMeta('session', null);
       showScreen();
-      $('signin-error').textContent = err.message;
+      $('signin-error').textContent = 'Please sign in again.';
     } else {
       const waiting = [...entries.values()].filter((e) => e.pending).length;
       $('status').textContent = err.offline
-        ? (waiting ? `Mac not reachable. ${waiting} ${waiting === 1 ? 'change is' : 'changes are'} saved here and will sync later.` : 'Mac not reachable. Showing what is saved here.')
+        ? (waiting ? `You’re offline. ${waiting} ${waiting === 1 ? 'change is' : 'changes are'} saved here and will sync later.` : 'You’re offline. Showing what is saved on this device.')
         : err.message;
     }
   } finally {
@@ -116,10 +149,9 @@ async function sync() {
 
 // ---- drawing ----
 function showScreen() {
-  $('app').hidden = !token;
-  $('signin').hidden = !!token;
-  $('server-field').hidden = !onGitHub;
-  if (!token) { if ($('editor').open) $('editor').close(); $('server').value = server; hideToast(); }
+  $('app').hidden = !session;
+  $('signin').hidden = !!session;
+  if (!session) { if ($('editor').open) $('editor').close(); hideToast(); }
   else render();
 }
 const el = (tag, className, text) => {
@@ -235,19 +267,10 @@ $('signin-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = event.submitter || $('signin-form').querySelector('button');
   $('signin-error').textContent = '';
-  if (onGitHub) {
-    try {
-      const url = new URL($('server').value.trim());
-      if (url.protocol !== 'https:') throw 0;
-      server = url.origin;
-    } catch { $('signin-error').textContent = 'Enter your Mac’s address. It starts with https://'; return; }
-  }
+  if (!SUPABASE_URL) { $('signin-error').textContent = 'The app is not connected to its database yet.'; return; }
   button.disabled = true;
   try {
-    const result = await call('login', { password: $('password').value });
-    token = result.token;
-    await setMeta('token', token);
-    if (onGitHub) await setMeta('server', server);
+    await keepSession(await call('/auth/v1/token?grant_type=password', { email: $('email').value.trim(), password: $('password').value }));
     $('password').value = '';
     day = openedOn = today();
     $('status').textContent = '';
@@ -260,18 +283,36 @@ $('signin-form').addEventListener('submit', async (event) => {
 $('signout').addEventListener('click', async () => {
   const waiting = [...entries.values()].filter((e) => e.pending).length;
   if (!confirm(waiting
-    ? `${waiting} not yet saved to your Mac will be lost from this device. Sign out anyway?`
-    : 'Sign out and remove your entries from this device? They stay on your Mac.')) return;
-  await call('logout').catch(() => {});
-  token = null;
+    ? `${waiting} not yet synced will be lost from this device. Sign out anyway?`
+    : 'Sign out and remove your entries from this device? They stay in your account.')) return;
+  await freshAccess().then((access) => call('/auth/v1/logout?scope=local', {}, access)).catch(() => {});
+  session = null;
   const tx = idb.transaction(['entries', 'meta'], 'readwrite');
   tx.objectStore('entries').clear();
-  tx.objectStore('meta').delete('token');
+  tx.objectStore('meta').delete('session');
   tx.objectStore('meta').delete('sync');
   await new Promise((ok) => { tx.oncomplete = ok; });
   entries.clear();
   render();
   showScreen();
+});
+
+// ---- a copy to keep: opens in Numbers or Excel ----
+$('download').addEventListener('click', async () => {
+  const cell = (v) => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t; };
+  const rows = alive().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
+    .map((e) => [e.date, e.time, e.kind, e.name, e.calories, e.fiber, e.protein].map(cell).join(','));
+  const text = '\ufeff' + ['Date,Time,Type,Name,Calories,Fiber (g),Protein (g)', ...rows].join('\r\n');
+  const file = new File([text], `food-log-${today()}.csv`, { type: 'text/csv' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file] }).catch(() => {});
+    return;
+  }
+  const link = el('a');
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 });
 
 $('prev').addEventListener('click', () => goTo(shiftDay(day, -1)));
@@ -281,7 +322,7 @@ $('add').addEventListener('click', () => openEditor());
 
 function wake() {
   if (document.hidden) return;
-  if (openedOn !== today()) { if (day === openedOn) day = today(); openedOn = today(); if (token) render(); }
+  if (openedOn !== today()) { if (day === openedOn) day = today(); openedOn = today(); if (session) render(); }
   sync();
 }
 document.addEventListener('visibilitychange', wake);

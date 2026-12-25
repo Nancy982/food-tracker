@@ -1,0 +1,35 @@
+\set ON_ERROR_STOP on
+\set me '11111111-1111-4111-8111-111111111111'
+\set other '22222222-2222-4222-8222-222222222222'
+create function pg_temp.ok(pass boolean, what text) returns void language plpgsql as $$
+begin if pass is not true then raise exception 'FAILED: %', what; end if; raise notice 'ok: %', what; end $$;
+create function pg_temp.refused(cmd text, what text) returns void language plpgsql as $$
+begin
+  begin execute cmd; exception when others then raise notice 'ok: % (%)', what, sqlerrm; return; end;
+  raise exception 'FAILED, was allowed: %', what;
+end $$;
+create function pg_temp.entry(changes jsonb default '{}') returns jsonb language sql as $$
+  select jsonb_build_array('{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","kind":"food","name":"Oats","calories":300,"fiber":8.5,"protein":null,"date":"2026-01-31","time":"08:05","updatedAt":100,"deleted":false}'::jsonb || changes) $$;
+
+begin;
+set local role authenticated; set local "request.jwt.claim.sub" = :'me';
+select pg_temp.ok((public.sync_entries(pg_temp.entry(), 0) -> 'entries') = pg_temp.entry(), 'an entry comes back exactly as sent');
+select pg_temp.ok(jsonb_array_length(public.sync_entries('[]', 1) -> 'entries') = 0, 'nothing new means nothing sent');
+select pg_temp.ok(public.sync_entries(pg_temp.entry('{"name":"New","updatedAt":200}'), 1) #>> '{entries,0,name}' = 'New', 'a newer edit wins');
+select pg_temp.ok(public.sync_entries(pg_temp.entry('{"name":"Old","updatedAt":150}'), 99) #>> '{entries,0,name}' = 'New', 'an older edit loses and is corrected');
+select pg_temp.refused(format('select public.sync_entries(%L, 0)', pg_temp.entry(x)), 'bad value ' || x::text)
+  from unnest(array['{"calories":-1}','{"date":"2026-02-30"}','{"time":"24:00"}','{"name":"  "}','{"kind":"x"}']::jsonb[]) x;
+select pg_temp.refused('delete from public.entries', 'rows cannot be hard-deleted');
+
+set local "request.jwt.claim.sub" = :'other';
+select pg_temp.ok((select count(*) from public.entries) = 0, 'another account sees nothing in the table');
+select pg_temp.ok(jsonb_array_length(public.sync_entries('[]', 0) -> 'entries') = 0, 'another account syncs nothing');
+select pg_temp.refused(format('select public.sync_entries(%L, 0)', pg_temp.entry('{"name":"Hacked","updatedAt":999}')), 'another account cannot overwrite an entry');
+select pg_temp.refused(format('insert into public.entries select gen_random_uuid(), %L, ''food'', ''x'', 1, 1, 1, ''2026-01-01'', ''10:00'', 1, false, 1', :'me'), 'another account cannot add entries as me');
+
+set local role anon; set local "request.jwt.claim.sub" = '';
+select pg_temp.refused('select * from public.entries', 'signed-out visitors cannot read');
+select pg_temp.refused('select public.sync_entries(''[]'', 0)', 'signed-out visitors cannot sync');
+set local role authenticated; set local "request.jwt.claim.sub" = :'me';
+select pg_temp.ok((select name from public.entries) = 'New', 'my entry is untouched');
+rollback;

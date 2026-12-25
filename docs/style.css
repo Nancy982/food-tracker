@@ -39,7 +39,8 @@ body { min-height: 100dvh; font-weight: 500; touch-action: manipulation; }
 .entry-more { display: block; font-weight: 500; }
 .empty { padding: var(--space-xl) 0; color: var(--color-muted); text-align: center; }
 
-.foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); padding: var(--space-lg) 0 calc(env(safe-area-inset-bottom) + 7rem); color: var(--color-muted); font-size: var(--text-sm); }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-sm); padding: var(--space-lg) 0 calc(env(safe-area-inset-bottom) + 7rem); color: var(--color-muted); font-size: var(--text-sm); }
+.foot p { flex: 1 1 10rem; }
 .dock { position: fixed; inset: auto 0 0; z-index: var(--z-sticky); padding: var(--space-sm) var(--space-md) calc(env(safe-area-inset-bottom) + var(--space-md)); background: var(--color-paper); border-top: 1px solid var(--color-rule); }
 .dock .btn { display: block; max-width: 32rem; margin-inline: auto; }
 

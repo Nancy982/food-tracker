@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="A private daily log of food and drink.">
 <meta name="robots" content="noindex, nofollow">
@@ -22,9 +22,9 @@
 <main id="signin" class="signin" hidden>
   <h1>Food log</h1>
   <form id="signin-form" novalidate>
-    <div class="field" id="server-field" hidden>
-      <label for="server">Your Mac’s address</label>
-      <input id="server" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://your-mac.example.ts.net">
+    <div class="field">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
     </div>
     <div class="field">
       <label for="password">Password</label>
@@ -59,6 +59,7 @@
 
   <footer class="foot">
     <p id="status" role="status"></p>
+    <button id="download" class="text-btn" type="button">Download</button>
     <button id="signout" class="text-btn" type="button">Sign out</button>
   </footer>
   <div class="dock"><button id="add" class="btn btn-primary" type="button">Add food or drink</button></div>
